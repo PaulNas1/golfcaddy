@@ -27,7 +27,10 @@ export default function DangerZoneSection({ round, saving }: Props) {
     setDeleting(true);
     setDeleteError("");
     try {
-      await deleteRoundCascade(round.id);
+      const result = await deleteRoundCascade(round.id);
+      if (!result.deleted) {
+        throw new Error("The round could not be found on the server.");
+      }
       router.push("/admin/rounds");
     } catch (err) {
       console.error("Failed to delete round", err);
