@@ -10,28 +10,20 @@ export async function sendWelcomeEmail({
   to,
   adminName,
   groupName,
-  trialEndsAt,
 }: {
   to: string;
   adminName: string;
   groupName: string;
-  trialEndsAt: Date;
 }) {
-  const endsOn = new Intl.DateTimeFormat("en-AU", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  }).format(trialEndsAt);
-
   await resend.emails.send({
     from: FROM,
     to,
     subject: `Welcome to GolfCaddy — ${groupName} is ready to go`,
     html: buildEmail({
-      preheader: `Your group is set up and your 30-day free trial has started. Let's get a round on the books.`,
+      preheader: `Your group is set up. Let's get a round on the books.`,
       heading: `Welcome to GolfCaddy ⛳`,
       body: `Hi ${adminName},<br><br>
-<strong>${groupName}</strong> is all set up and your 30-day free trial has started. You've got until <strong>${endsOn}</strong> to explore everything GolfCaddy has to offer.<br><br>
+<strong>${groupName}</strong> is all set up and ready to go.<br><br>
 Here's what to do first:<br>
 • Invite your crew — share your group link so members can join<br>
 • Create your first round — set the course, date, and format<br>
@@ -40,129 +32,6 @@ Any questions? Just reply to this email — we're happy to help.`,
       ctaLabel: "Go to GolfCaddy",
       ctaUrl: `${APP_URL}/home`,
       footer: "You're receiving this because you created a GolfCaddy group.",
-    }),
-  });
-}
-
-// ─── Payment Confirmed ────────────────────────────────────────────────────────
-
-export async function sendPaymentConfirmedEmail({
-  to,
-  adminName,
-  groupName,
-  planName,
-}: {
-  to: string;
-  adminName: string;
-  groupName: string;
-  planName: string;
-}) {
-  await resend.emails.send({
-    from: FROM,
-    to,
-    subject: `You're subscribed — welcome to GolfCaddy ${planName}`,
-    html: buildEmail({
-      preheader: `Payment confirmed. ${groupName} is now on the ${planName} plan.`,
-      heading: "You're all set",
-      body: `Hi ${adminName},<br><br>
-Payment confirmed — <strong>${groupName}</strong> is now on the <strong>${planName}</strong> plan. Full access is restored and your rounds, leaderboards, and history are right where you left them.<br><br>
-You can manage your subscription, update payment details, or download invoices any time from your billing portal.`,
-      ctaLabel: "Manage billing",
-      ctaUrl: `${APP_URL}/admin/settings/billing`,
-      footer: "You're receiving this because you're the admin of a GolfCaddy group.",
-    }),
-  });
-}
-
-// ─── Payment Failed ───────────────────────────────────────────────────────────
-
-export async function sendPaymentFailedEmail({
-  to,
-  adminName,
-  groupName,
-}: {
-  to: string;
-  adminName: string;
-  groupName: string;
-}) {
-  await resend.emails.send({
-    from: FROM,
-    to,
-    subject: `Action needed — payment failed for ${groupName}`,
-    html: buildEmail({
-      preheader: `We couldn't process your payment. Update your details to keep access.`,
-      heading: "Payment failed",
-      body: `Hi ${adminName},<br><br>
-We weren't able to process the payment for <strong>${groupName}</strong>. This can happen when a card expires or has insufficient funds.<br><br>
-Your group still has access for now, but if the payment isn't resolved soon your account will be suspended. Update your payment details to keep everything running smoothly.`,
-      ctaLabel: "Update payment details",
-      ctaUrl: `${APP_URL}/admin/settings/billing`,
-      footer: "You're receiving this because you're the admin of a GolfCaddy group.",
-    }),
-  });
-}
-
-// ─── Trial Warning (7 days before expiry) ────────────────────────────────────
-
-export async function sendTrialWarningEmail({
-  to,
-  adminName,
-  groupName,
-  trialEndsAt,
-}: {
-  to: string;
-  adminName: string;
-  groupName: string;
-  trialEndsAt: Date;
-}) {
-  const daysLeft = Math.ceil((trialEndsAt.getTime() - Date.now()) / 86_400_000);
-  const endsOn = new Intl.DateTimeFormat("en-AU", {
-    day: "numeric",
-    month: "long",
-    year: "numeric",
-  }).format(trialEndsAt);
-
-  await resend.emails.send({
-    from: FROM,
-    to,
-    subject: `Your GolfCaddy trial ends in ${daysLeft} day${daysLeft !== 1 ? "s" : ""}`,
-    html: buildEmail({
-      preheader: `Your ${groupName} trial ends on ${endsOn} — pick a plan to keep going.`,
-      heading: `Your trial ends in ${daysLeft} day${daysLeft !== 1 ? "s" : ""}`,
-      body: `Hi ${adminName},<br><br>
-Just a heads-up — your free GolfCaddy trial for <strong>${groupName}</strong> ends on <strong>${endsOn}</strong>.<br><br>
-Your rounds, leaderboards, handicaps, and history will all be waiting for you. Choose a plan before your trial ends so your crew doesn't miss a beat.`,
-      ctaLabel: "Choose a plan",
-      ctaUrl: `${APP_URL}/subscription`,
-      footer: "You're receiving this because you're the admin of a GolfCaddy group on trial.",
-    }),
-  });
-}
-
-// ─── Trial Expired ────────────────────────────────────────────────────────────
-
-export async function sendTrialExpiredEmail({
-  to,
-  adminName,
-  groupName,
-}: {
-  to: string;
-  adminName: string;
-  groupName: string;
-}) {
-  await resend.emails.send({
-    from: FROM,
-    to,
-    subject: `Your GolfCaddy trial has ended`,
-    html: buildEmail({
-      preheader: `Your ${groupName} trial has ended — your data is safe, pick a plan to restore access.`,
-      heading: "Your free trial has ended",
-      body: `Hi ${adminName},<br><br>
-Your GolfCaddy trial for <strong>${groupName}</strong> has now ended.<br><br>
-The good news: your rounds, leaderboards, handicaps, and history are all safe and waiting for you. Pick a plan below to restore access and keep the round going.`,
-      ctaLabel: "Restore access",
-      ctaUrl: `${APP_URL}/subscription`,
-      footer: "You're receiving this because you're the admin of a GolfCaddy group whose trial has ended.",
     }),
   });
 }

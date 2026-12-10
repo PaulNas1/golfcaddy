@@ -116,23 +116,6 @@ export default function ProfilePage() {
         </p>
       </div>
 
-      {/* ── Founder platform link (platform admins only) ───────────────── */}
-      {appUser.platformAdmin && (
-        <Link
-          href="/platform-admin"
-          className="flex items-center justify-between gap-3 w-full bg-brand-700 rounded-2xl px-4 py-3.5"
-        >
-          <div className="flex items-center gap-3">
-            <span className="text-xl">🏌️</span>
-            <div className="text-left">
-              <p className="text-sm font-semibold text-white">Founder Platform</p>
-              <p className="text-xs text-brand-200">Manage groups &amp; subscriptions</p>
-            </div>
-          </div>
-          <ChevronRightIcon className="w-4 h-4 text-brand-300" />
-        </Link>
-      )}
-
       {/* ── Help & Getting Started ────────────────────────────────────── */}
       <Link
         href="/help"

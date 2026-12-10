@@ -88,15 +88,6 @@ function AppLayoutInner({ children }: { children: React.ReactNode }) {
     if (appUser?.status !== "active") { router.replace("/signin"); }
   }, [loading, firebaseUser, appUser, router]);
 
-  // Subscription gate — redirect suspended groups to the wall page.
-  useEffect(() => {
-    if (!group) return;
-    if (appUser?.platformAdmin) return;
-    if (group.subscription?.status === "suspended") {
-      router.replace("/subscription");
-    }
-  }, [group, appUser?.platformAdmin, router]);
-
   // Keep activeTab and isOnSubRoute in sync with URL-driven changes
   // (browser back/forward, deep links, auth redirects).
   useEffect(() => {

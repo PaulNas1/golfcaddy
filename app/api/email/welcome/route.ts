@@ -7,16 +7,11 @@ export const runtime = "nodejs";
 // Auth is implicit — we trust the payload since group creation already succeeded.
 export async function POST(request: NextRequest) {
   try {
-    const { to, adminName, groupName, trialEndsAt } = await request.json();
-    if (!to || !adminName || !groupName || !trialEndsAt) {
+    const { to, adminName, groupName } = await request.json();
+    if (!to || !adminName || !groupName) {
       return NextResponse.json({ error: "Missing fields." }, { status: 400 });
     }
-    await sendWelcomeEmail({
-      to,
-      adminName,
-      groupName,
-      trialEndsAt: new Date(trialEndsAt),
-    });
+    await sendWelcomeEmail({ to, adminName, groupName });
     return NextResponse.json({ ok: true });
   } catch (err) {
     console.error("[email/welcome]", err);
