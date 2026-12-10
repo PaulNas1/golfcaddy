@@ -36,7 +36,11 @@ export function GroupDataProvider({ children }: { children: React.ReactNode }) {
   const [groupMembers, setGroupMembers] = useState<Member[]>([]);
   const [currentSeason, setCurrentSeason] = useState(new Date().getFullYear());
   const [currentSeasonStandings, setCurrentSeasonStandings] = useState<SeasonStanding[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [roundsLoading, setRoundsLoading] = useState(true);
+  const [groupLoading, setGroupLoading] = useState(true);
+  // Not "loaded" until the group doc (with its active season) has arrived,
+  // otherwise screens briefly see the calendar-year placeholder.
+  const loading = roundsLoading || groupLoading;
 
   /** Derived: seasons that appear in rounds data + the active season, newest first */
   const availableSeasons = useMemo(() => {
@@ -55,6 +59,7 @@ export function GroupDataProvider({ children }: { children: React.ReactNode }) {
       groupId,
       (nextGroup) => {
         setGroup(nextGroup);
+        setGroupLoading(false);
         const season = nextGroup?.currentSeason ?? new Date().getFullYear();
         setCurrentSeason(season);
         standingsUnsub?.();
@@ -65,18 +70,21 @@ export function GroupDataProvider({ children }: { children: React.ReactNode }) {
           (err) => console.warn("GroupDataContext: standings error", err)
         );
       },
-      (err) => console.warn("GroupDataContext: group error", err)
+      (err) => {
+        console.warn("GroupDataContext: group error", err);
+        setGroupLoading(false);
+      }
     );
 
     const roundsUnsub = subscribeRoundsForGroup(
       groupId,
       (nextRounds) => {
         setRounds(nextRounds);
-        setLoading(false);
+        setRoundsLoading(false);
       },
       (err) => {
         console.warn("GroupDataContext: rounds error", err);
-        setLoading(false);
+        setRoundsLoading(false);
       }
     );
 

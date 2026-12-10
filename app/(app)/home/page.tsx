@@ -44,7 +44,9 @@ export default function HomePage() {
   const nextRound = useMemo<Round | null>(() => {
     return (
       rounds
-        .filter((r) => r.status === "upcoming")
+        // Only rounds in the active season (or later) — an old upcoming round
+        // left over from a closed season must not show as "Next Round".
+        .filter((r) => r.status === "upcoming" && r.season >= currentSeason)
         .sort((a, b) => {
           if (a.date.getTime() !== b.date.getTime()) {
             return a.date.getTime() - b.date.getTime();
@@ -52,15 +54,15 @@ export default function HomePage() {
           return a.roundNumber - b.roundNumber;
         })[0] ?? null
     );
-  }, [rounds]);
+  }, [rounds, currentSeason]);
 
   const lastCompletedRound = useMemo<Round | null>(() => {
     return (
       rounds
-        .filter((r) => r.status === "completed")
+        .filter((r) => r.status === "completed" && r.season === currentSeason)
         .sort((a, b) => b.date.getTime() - a.date.getTime())[0] ?? null
     );
-  }, [rounds]);
+  }, [rounds, currentSeason]);
 
   // The season is "wrapped" only once we're past its configured end month —
   // not merely because no round happens to be scheduled.

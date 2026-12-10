@@ -1720,6 +1720,11 @@ export const deleteRoundCascade = async (roundId: string) => {
     );
   }
 
+  const teeTimesSnap = await getDocs(collection(db, "rounds", round.id, "teeTimes"));
+  for (const teeTimeDoc of teeTimesSnap.docs) {
+    await writer.queue((batch) => batch.delete(teeTimeDoc.ref));
+  }
+
   await writer.queue((batch) => batch.delete(doc(db, "rounds", round.id)));
   await writer.commit();
 
@@ -1738,9 +1743,10 @@ export const deleteRoundCascade = async (roundId: string) => {
 };
 
 export const getNextRound = async (groupId: string): Promise<Round | null> => {
-  const rounds = await getRounds(groupId);
+  const [rounds, group] = await Promise.all([getRounds(groupId), getGroup(groupId)]);
+  const activeSeason = group?.currentSeason ?? new Date().getFullYear();
   const upcomingRounds = rounds
-    .filter((round) => round.status === "upcoming")
+    .filter((round) => round.status === "upcoming" && round.season >= activeSeason)
     .sort((a, b) => {
       if (a.roundNumber !== b.roundNumber) {
         return a.roundNumber - b.roundNumber;

@@ -33,7 +33,10 @@ export default function LeaderboardPage() {
     loading: contextLoading,
   } = useGroupData();
 
-  const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
+  // null = follow the group's active season (updates automatically when the
+  // admin starts a new season). A number = the user picked a specific season.
+  const [pickedSeason, setSelectedSeason] = useState<number | null>(null);
+  const selectedSeason = pickedSeason ?? currentSeason;
   const [pastStandings, setPastStandings] = useState<SeasonStanding[]>([]);
   const [pastLoading, setPastLoading] = useState(false);
 
@@ -43,16 +46,9 @@ export default function LeaderboardPage() {
     return Array.from(new Set([...seasons, currentSeason])).sort((a, b) => b - a);
   }, [availableSeasons, currentSeason]);
 
-  // Default to current season on first data arrival
-  useEffect(() => {
-    if (selectedSeason == null && currentSeason) {
-      setSelectedSeason(currentSeason);
-    }
-  }, [currentSeason, selectedSeason]);
-
   // Subscribe to standings for past seasons only; current season comes from context
   useEffect(() => {
-    if (!appUser?.groupId || selectedSeason == null) return;
+    if (!appUser?.groupId) return;
     if (selectedSeason === currentSeason) return;
 
     setPastLoading(true);
@@ -204,7 +200,10 @@ export default function LeaderboardPage() {
             </span>
             <select
               value={selectedSeason ?? currentSeason}
-              onChange={(event) => setSelectedSeason(Number(event.target.value))}
+              onChange={(event) => {
+                const season = Number(event.target.value);
+                setSelectedSeason(season === currentSeason ? null : season);
+              }}
               className="rounded-xl border border-surface-overlay bg-surface-card px-3 py-2 text-sm text-ink-body focus:outline-none focus:ring-2 focus:ring-brand-500"
             >
               {seasonOptions.map((season) => (
