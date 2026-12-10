@@ -62,6 +62,8 @@ export default function AdminMembersPage() {
   const [selectedActiveUser, setSelectedActiveUser] = useState<AppUser | null>(null);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [memberTab, setMemberTab] = useState<"active" | "retired" | "suspended" | "placeholders">("active");
   const [placeholders, setPlaceholders] = useState<Member[]>([]);
   const [placeholderName, setPlaceholderName] = useState("");
   const [placeholderHcp, setPlaceholderHcp] = useState("");
@@ -461,9 +463,33 @@ export default function AdminMembersPage() {
     .sort(compareUsersByFirstName)
     .filter((user) => matchesMemberSearch(user, activeSearch));
 
+  const memberTabs = [
+    { key: "active" as const, label: "Active", count: active.length },
+    { key: "retired" as const, label: "Retired", count: retired.length },
+    // Suspended only earns a tab when someone is actually suspended.
+    ...(suspended.length > 0
+      ? [{ key: "suspended" as const, label: "Suspended", count: suspended.length }]
+      : []),
+    { key: "placeholders" as const, label: "Placeholders", count: placeholders.length },
+  ];
+
   return (
-    <div className="space-y-6">
-      <h1 className="text-2xl font-bold text-ink-title">Members</h1>
+    <div className="space-y-4">
+      <div className="flex items-center justify-between gap-3">
+        <h1 className="text-2xl font-bold text-ink-title">Members</h1>
+        <button
+          type="button"
+          onClick={() => setInviteOpen((current) => !current)}
+          aria-expanded={inviteOpen}
+          className={`inline-flex items-center gap-1.5 rounded-full px-4 py-2 text-sm font-semibold transition-colors ${
+            inviteOpen
+              ? "border border-surface-overlay bg-surface-card text-ink-body"
+              : "bg-brand-600 text-white hover:bg-brand-700"
+          }`}
+        >
+          {inviteOpen ? "Close" : "+ Invite"}
+        </button>
+      </div>
 
       {error && (
         <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
@@ -476,6 +502,141 @@ export default function AdminMembersPage() {
         </div>
       )}
 
+
+
+      {/* ── Pending approvals: the one thing that needs action, so it leads ── */}
+      {/* Only rendered when they hold something. Three permanently empty
+           sections is three reasons to scroll past the list. */}
+      {pending.length > 0 && (
+        <>
+      {/* Pending approvals */}
+      <div>
+        <h2 className="font-semibold text-ink-body mb-3">
+          Pending Approval
+          {pending.length > 0 && (
+            <span className="ml-2 bg-amber-100 text-amber-700 text-xs font-bold px-2 py-0.5 rounded-full">
+              {pending.length}
+            </span>
+          )}
+        </h2>
+
+        {loading ? (
+          <div className="animate-pulse bg-surface-muted rounded-2xl h-20" />
+        ) : pending.length === 0 ? (
+          <div className="bg-surface-muted rounded-2xl p-6 text-center text-ink-hint text-sm">
+            No pending approvals
+          </div>
+        ) : (
+          <div className="space-y-3">
+            {pending.map((user) => (
+              <div
+                key={user.uid}
+                className="bg-surface-card rounded-2xl shadow-sm border border-amber-100 p-4"
+              >
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-full bg-surface-muted flex items-center justify-center text-lg font-bold text-ink-muted">
+                      {user.displayName.charAt(0).toUpperCase()}
+                    </div>
+                    <div>
+                      <p className="font-semibold text-ink-title">{user.displayName}</p>
+                      <p className="text-ink-muted text-xs">{user.email}</p>
+                    </div>
+                  </div>
+                </div>
+                <div className="mt-3 space-y-2">
+                  <label className="block">
+                    <span className="mb-1 block text-xs font-medium text-ink-body">
+                      Approve as
+                    </span>
+                    <select
+                      value={pendingRoleDrafts[user.uid] ?? "member"}
+                      onChange={(event) =>
+                        setPendingRoleDrafts((current) => ({
+                          ...current,
+                          [user.uid]: event.target.value as UserRole,
+                        }))
+                      }
+                      className="w-full rounded-xl border border-surface-overlay px-3 py-2 text-sm text-ink-title focus:outline-none focus:ring-2 focus:ring-green-500"
+                    >
+                      {approvalRoleOptions.map((role) => (
+                        <option key={role} value={role}>
+                          {formatRoleLabel(role)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block">
+                    <span className="mb-1 block text-xs font-medium text-ink-body">
+                      Handicap status
+                    </span>
+                    <select
+                      value={pendingHandicapStatusDrafts[user.uid] ?? "provisional"}
+                      onChange={(event) =>
+                        setPendingHandicapStatusDrafts((current) => ({
+                          ...current,
+                          [user.uid]: event.target.value as HandicapStatus,
+                        }))
+                      }
+                      className="w-full rounded-xl border border-surface-overlay px-3 py-2 text-sm text-ink-title focus:outline-none focus:ring-2 focus:ring-green-500"
+                    >
+                      <option value="provisional">Probationary</option>
+                      <option value="official">Official</option>
+                    </select>
+                  </label>
+                  {(pendingHandicapStatusDrafts[user.uid] ?? "provisional") ===
+                    "official" && (
+                    <label className="block">
+                      <span className="mb-1 block text-xs font-medium text-ink-body">
+                        Starting handicap
+                      </span>
+                      <input
+                        type="number"
+                        min="0"
+                        max="54"
+                        step="0.1"
+                        value={pendingStartingHandicapDrafts[user.uid] ?? ""}
+                        onChange={(event) =>
+                          setPendingStartingHandicapDrafts((current) => ({
+                            ...current,
+                            [user.uid]: event.target.value,
+                          }))
+                        }
+                        placeholder="e.g. 18.4"
+                        className="w-full rounded-xl border border-surface-overlay px-3 py-2 text-sm text-ink-title focus:outline-none focus:ring-2 focus:ring-green-500"
+                      />
+                    </label>
+                  )}
+                </div>
+                <div className="flex gap-2 mt-3">
+                  <button
+                    onClick={() => handleApprove(user.uid)}
+                    disabled={actioning === user.uid}
+                    className="flex-1 bg-brand-600 hover:bg-brand-700 disabled:bg-green-400 text-white text-sm font-semibold py-2 rounded-xl transition-colors"
+                  >
+                    {actioning === user.uid ? "Approving..." : "✓ Approve"}
+                  </button>
+                  <button
+                    onClick={() => handleReject(user.uid)}
+                    disabled={actioning === user.uid}
+                    className="flex-1 border border-red-200 text-red-600 hover:bg-red-50 text-sm font-semibold py-2 rounded-xl transition-colors"
+                  >
+                    ✕ Reject
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+        </>
+      )}
+
+
+      {/* ── Invite form (opened from the header pill) ── */}
+      {inviteOpen && (
+        <div>
+      {/* Invite — a button that opens the form, not a permanently open form */}
       <section className="rounded-2xl border border-surface-overlay bg-surface-card p-4 shadow-sm">
         <div className="flex items-start justify-between gap-3">
           <div>
@@ -655,254 +816,40 @@ export default function AdminMembersPage() {
           )}
         </div>
       </section>
-
-      {/* Placeholder members */}
-      <section className="rounded-2xl border border-surface-overlay bg-surface-card p-4 shadow-sm space-y-4">
-        <div>
-          <h2 className="font-semibold text-ink-title">Placeholder Members</h2>
-          <p className="mt-1 text-xs text-ink-muted">
-            Add players by name before they register. Use these for the historical
-            data import, then link to their account once they sign up.
-          </p>
         </div>
+      )}
 
-        {/* Existing placeholders */}
-        {placeholders.length > 0 && (
-          <div className="space-y-2">
-            {placeholders.map((p) => (
-              <div
-                key={p.id}
-                className="rounded-xl border border-surface-overlay bg-surface-muted px-4 py-3"
-              >
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-sm font-medium text-ink-body">{p.displayName}</p>
-                    <p className="text-xs text-ink-muted">
-                      HCP {p.currentHandicap} · Placeholder
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLinkingId((cur) => (cur === p.id ? null : p.id));
-                        setLinkToUid("");
-                      }}
-                      className="text-xs font-semibold text-brand-600 hover:underline"
-                    >
-                      Link account
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => handleDeletePlaceholder(p)}
-                      disabled={actioning === p.id}
-                      className="text-xs text-red-500 hover:underline disabled:opacity-40"
-                    >
-                      Remove
-                    </button>
-                  </div>
-                </div>
-
-                {linkingId === p.id && (
-                  <div className="mt-3 space-y-2">
-                    <p className="text-xs text-ink-muted">
-                      Select the registered player to transfer {p.displayName}&apos;s history to:
-                    </p>
-                    <select
-                      value={linkToUid}
-                      onChange={(e) => setLinkToUid(e.target.value)}
-                      className="w-full rounded-xl border border-surface-overlay bg-surface-card px-3 py-2 text-sm text-ink-body focus:outline-none focus:ring-2 focus:ring-brand-500"
-                    >
-                      <option value="">— select member —</option>
-                      {[...active]
-                        .sort((a, b) => a.displayName.localeCompare(b.displayName))
-                        .map((u) => (
-                          <option key={u.uid} value={u.uid}>
-                            {u.displayName}
-                          </option>
-                        ))}
-                    </select>
-                    <div className="flex gap-2">
-                      <button
-                        type="button"
-                        onClick={() => handleLinkPlaceholder(p)}
-                        disabled={!linkToUid || actioning === p.id}
-                        className="flex-1 rounded-xl bg-brand-600 py-2 text-sm font-semibold text-white disabled:opacity-40"
-                      >
-                        {actioning === p.id ? "Linking…" : "Confirm link"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { setLinkingId(null); setLinkToUid(""); }}
-                        className="flex-1 rounded-xl border border-surface-overlay py-2 text-sm font-semibold text-ink-body"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            ))}
-          </div>
-        )}
-
-        {/* Add placeholder form */}
-        <div className="space-y-3 border-t border-surface-overlay pt-4">
-          <p className="text-xs font-medium text-ink-body">Add placeholder</p>
-          <input
-            type="text"
-            value={placeholderName}
-            onChange={(e) => setPlaceholderName(e.target.value)}
-            placeholder="Player name"
-            className="w-full rounded-xl border border-surface-overlay px-3 py-2.5 text-sm text-ink-title focus:outline-none focus:ring-2 focus:ring-green-500"
-          />
-          <input
-            type="number"
-            value={placeholderHcp}
-            onChange={(e) => setPlaceholderHcp(e.target.value)}
-            placeholder="Starting handicap (e.g. 18)"
-            min="0"
-            max="54"
-            step="0.1"
-            className="w-full rounded-xl border border-surface-overlay px-3 py-2.5 text-sm text-ink-title focus:outline-none focus:ring-2 focus:ring-green-500"
-          />
+      {/* ── Tabs: Active | Retired | Placeholders (| Suspended when used) ── */}
+      <div
+        role="tablist"
+        aria-label="Member lists"
+        className="flex gap-1 rounded-xl border border-surface-overlay bg-surface-muted p-1"
+      >
+        {memberTabs.map((t) => (
           <button
+            key={t.key}
             type="button"
-            onClick={handleAddPlaceholder}
-            disabled={actioning === "placeholder"}
-            className="w-full rounded-xl bg-surface-muted border border-surface-overlay py-2.5 text-sm font-semibold text-ink-body hover:bg-surface-card transition-colors disabled:opacity-40"
+            role="tab"
+            aria-selected={memberTab === t.key}
+            onClick={() => setMemberTab(t.key)}
+            className={`flex-1 rounded-lg px-2 py-2 text-sm font-semibold transition-colors ${
+              memberTab === t.key
+                ? "bg-surface-card text-ink-title shadow-sm"
+                : "text-ink-muted hover:text-ink-body"
+            }`}
           >
-            {actioning === "placeholder" ? "Adding…" : "+ Add placeholder"}
-          </button>
-        </div>
-      </section>
-
-      {/* Pending approvals */}
-      <div>
-        <h2 className="font-semibold text-ink-body mb-3">
-          Pending Approval
-          {pending.length > 0 && (
-            <span className="ml-2 bg-amber-100 text-amber-700 text-xs font-bold px-2 py-0.5 rounded-full">
-              {pending.length}
+            {t.label}
+            <span className={`ml-1.5 text-xs ${memberTab === t.key ? "text-ink-action" : "text-ink-hint"}`}>
+              {t.count}
             </span>
-          )}
-        </h2>
-
-        {loading ? (
-          <div className="animate-pulse bg-surface-muted rounded-2xl h-20" />
-        ) : pending.length === 0 ? (
-          <div className="bg-surface-muted rounded-2xl p-6 text-center text-ink-hint text-sm">
-            No pending approvals
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {pending.map((user) => (
-              <div
-                key={user.uid}
-                className="bg-surface-card rounded-2xl shadow-sm border border-amber-100 p-4"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-full bg-surface-muted flex items-center justify-center text-lg font-bold text-ink-muted">
-                      {user.displayName.charAt(0).toUpperCase()}
-                    </div>
-                    <div>
-                      <p className="font-semibold text-ink-title">{user.displayName}</p>
-                      <p className="text-ink-muted text-xs">{user.email}</p>
-                    </div>
-                  </div>
-                </div>
-                <div className="mt-3 space-y-2">
-                  <label className="block">
-                    <span className="mb-1 block text-xs font-medium text-ink-body">
-                      Approve as
-                    </span>
-                    <select
-                      value={pendingRoleDrafts[user.uid] ?? "member"}
-                      onChange={(event) =>
-                        setPendingRoleDrafts((current) => ({
-                          ...current,
-                          [user.uid]: event.target.value as UserRole,
-                        }))
-                      }
-                      className="w-full rounded-xl border border-surface-overlay px-3 py-2 text-sm text-ink-title focus:outline-none focus:ring-2 focus:ring-green-500"
-                    >
-                      {approvalRoleOptions.map((role) => (
-                        <option key={role} value={role}>
-                          {formatRoleLabel(role)}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                  <label className="block">
-                    <span className="mb-1 block text-xs font-medium text-ink-body">
-                      Handicap status
-                    </span>
-                    <select
-                      value={pendingHandicapStatusDrafts[user.uid] ?? "provisional"}
-                      onChange={(event) =>
-                        setPendingHandicapStatusDrafts((current) => ({
-                          ...current,
-                          [user.uid]: event.target.value as HandicapStatus,
-                        }))
-                      }
-                      className="w-full rounded-xl border border-surface-overlay px-3 py-2 text-sm text-ink-title focus:outline-none focus:ring-2 focus:ring-green-500"
-                    >
-                      <option value="provisional">Probationary</option>
-                      <option value="official">Official</option>
-                    </select>
-                  </label>
-                  {(pendingHandicapStatusDrafts[user.uid] ?? "provisional") ===
-                    "official" && (
-                    <label className="block">
-                      <span className="mb-1 block text-xs font-medium text-ink-body">
-                        Starting handicap
-                      </span>
-                      <input
-                        type="number"
-                        min="0"
-                        max="54"
-                        step="0.1"
-                        value={pendingStartingHandicapDrafts[user.uid] ?? ""}
-                        onChange={(event) =>
-                          setPendingStartingHandicapDrafts((current) => ({
-                            ...current,
-                            [user.uid]: event.target.value,
-                          }))
-                        }
-                        placeholder="e.g. 18.4"
-                        className="w-full rounded-xl border border-surface-overlay px-3 py-2 text-sm text-ink-title focus:outline-none focus:ring-2 focus:ring-green-500"
-                      />
-                    </label>
-                  )}
-                </div>
-                <div className="flex gap-2 mt-3">
-                  <button
-                    onClick={() => handleApprove(user.uid)}
-                    disabled={actioning === user.uid}
-                    className="flex-1 bg-brand-600 hover:bg-brand-700 disabled:bg-green-400 text-white text-sm font-semibold py-2 rounded-xl transition-colors"
-                  >
-                    {actioning === user.uid ? "Approving..." : "✓ Approve"}
-                  </button>
-                  <button
-                    onClick={() => handleReject(user.uid)}
-                    disabled={actioning === user.uid}
-                    className="flex-1 border border-red-200 text-red-600 hover:bg-red-50 text-sm font-semibold py-2 rounded-xl transition-colors"
-                  >
-                    ✕ Reject
-                  </button>
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
+          </button>
+        ))}
       </div>
 
+      {memberTab === "active" && (
+        <>
       {/* Active members */}
       <div>
-        <h2 className="font-semibold text-ink-body mb-3">
-          Active Members ({active.length})
-        </h2>
         <p className="text-xs text-ink-muted mb-3">
           {activeSectionDescription}
         </p>
@@ -1081,33 +1028,165 @@ export default function AdminMembersPage() {
         )}
       </div>
 
-      <MemberStatusSection
-        title={`Retired Members (${retired.length})`}
-        users={retired}
-        loading={loading}
-        emptyMessage="No retired members"
-        tone="amber"
-        actioning={actioning}
-        appUser={appUser}
-        onPrimaryAction={(user) => handleStatusChange(user, "active")}
-        primaryActionLabel="Reactivate"
-        onSecondaryAction={(user) => handleStatusChange(user, "suspended")}
-        secondaryActionLabel="Suspend"
-      />
+        </>
+      )}
 
-      <MemberStatusSection
-        title={`Suspended Members (${suspended.length})`}
-        users={suspended}
-        loading={loading}
-        emptyMessage="No suspended members"
-        tone="red"
-        actioning={actioning}
-        appUser={appUser}
-        onPrimaryAction={(user) => handleStatusChange(user, "active")}
-        primaryActionLabel="Reactivate"
-        onSecondaryAction={(user) => handleStatusChange(user, "retired")}
-        secondaryActionLabel="Retire"
-      />
+      {memberTab === "retired" && (
+        <MemberStatusSection
+          title={`Retired Members (${retired.length})`}
+          users={retired}
+          loading={loading}
+          emptyMessage="No retired members"
+          tone="amber"
+          actioning={actioning}
+          appUser={appUser}
+          onPrimaryAction={(user) => handleStatusChange(user, "active")}
+          primaryActionLabel="Reactivate"
+          onSecondaryAction={(user) => handleStatusChange(user, "suspended")}
+          secondaryActionLabel="Suspend"
+        />
+      )}
+
+      {memberTab === "suspended" && (
+        <MemberStatusSection
+          title={`Suspended Members (${suspended.length})`}
+          users={suspended}
+          loading={loading}
+          emptyMessage="No suspended members"
+          tone="red"
+          actioning={actioning}
+          appUser={appUser}
+          onPrimaryAction={(user) => handleStatusChange(user, "active")}
+          primaryActionLabel="Reactivate"
+          onSecondaryAction={(user) => handleStatusChange(user, "retired")}
+          secondaryActionLabel="Retire"
+        />
+      )}
+
+      {memberTab === "placeholders" && (
+        <>
+      {/* Placeholder members */}
+      <section className="rounded-2xl border border-surface-overlay bg-surface-card p-4 shadow-sm space-y-4">
+        <div>
+          <h2 className="font-semibold text-ink-title">Placeholder Members</h2>
+          <p className="mt-1 text-xs text-ink-muted">
+            Add players by name before they register. Use these for the historical
+            data import, then link to their account once they sign up.
+          </p>
+        </div>
+
+        {/* Existing placeholders */}
+        {placeholders.length > 0 && (
+          <div className="space-y-2">
+            {placeholders.map((p) => (
+              <div
+                key={p.id}
+                className="rounded-xl border border-surface-overlay bg-surface-muted px-4 py-3"
+              >
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-medium text-ink-body">{p.displayName}</p>
+                    <p className="text-xs text-ink-muted">
+                      HCP {p.currentHandicap} · Placeholder
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLinkingId((cur) => (cur === p.id ? null : p.id));
+                        setLinkToUid("");
+                      }}
+                      className="text-xs font-semibold text-brand-600 hover:underline"
+                    >
+                      Link account
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDeletePlaceholder(p)}
+                      disabled={actioning === p.id}
+                      className="text-xs text-red-500 hover:underline disabled:opacity-40"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </div>
+
+                {linkingId === p.id && (
+                  <div className="mt-3 space-y-2">
+                    <p className="text-xs text-ink-muted">
+                      Select the registered player to transfer {p.displayName}&apos;s history to:
+                    </p>
+                    <select
+                      value={linkToUid}
+                      onChange={(e) => setLinkToUid(e.target.value)}
+                      className="w-full rounded-xl border border-surface-overlay bg-surface-card px-3 py-2 text-sm text-ink-body focus:outline-none focus:ring-2 focus:ring-brand-500"
+                    >
+                      <option value="">— select member —</option>
+                      {[...active]
+                        .sort((a, b) => a.displayName.localeCompare(b.displayName))
+                        .map((u) => (
+                          <option key={u.uid} value={u.uid}>
+                            {u.displayName}
+                          </option>
+                        ))}
+                    </select>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => handleLinkPlaceholder(p)}
+                        disabled={!linkToUid || actioning === p.id}
+                        className="flex-1 rounded-xl bg-brand-600 py-2 text-sm font-semibold text-white disabled:opacity-40"
+                      >
+                        {actioning === p.id ? "Linking…" : "Confirm link"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => { setLinkingId(null); setLinkToUid(""); }}
+                        className="flex-1 rounded-xl border border-surface-overlay py-2 text-sm font-semibold text-ink-body"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Add placeholder form */}
+        <div className="space-y-3 border-t border-surface-overlay pt-4">
+          <p className="text-xs font-medium text-ink-body">Add placeholder</p>
+          <input
+            type="text"
+            value={placeholderName}
+            onChange={(e) => setPlaceholderName(e.target.value)}
+            placeholder="Player name"
+            className="w-full rounded-xl border border-surface-overlay px-3 py-2.5 text-sm text-ink-title focus:outline-none focus:ring-2 focus:ring-green-500"
+          />
+          <input
+            type="number"
+            value={placeholderHcp}
+            onChange={(e) => setPlaceholderHcp(e.target.value)}
+            placeholder="Starting handicap (e.g. 18)"
+            min="0"
+            max="54"
+            step="0.1"
+            className="w-full rounded-xl border border-surface-overlay px-3 py-2.5 text-sm text-ink-title focus:outline-none focus:ring-2 focus:ring-green-500"
+          />
+          <button
+            type="button"
+            onClick={handleAddPlaceholder}
+            disabled={actioning === "placeholder"}
+            className="w-full rounded-xl bg-surface-muted border border-surface-overlay py-2.5 text-sm font-semibold text-ink-body hover:bg-surface-card transition-colors disabled:opacity-40"
+          >
+            {actioning === "placeholder" ? "Adding…" : "+ Add placeholder"}
+          </button>
+        </div>
+      </section>
+        </>
+      )}
 
       {selectedActiveUser && (
         <MemberDetailModal

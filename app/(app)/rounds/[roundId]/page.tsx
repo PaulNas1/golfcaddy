@@ -1,6 +1,7 @@
 "use client";
 
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
+import { sidePrizeLabel } from "@/lib/sidePrizes";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { format, formatDistanceToNow } from "date-fns";
@@ -39,27 +40,17 @@ import {
 } from "@/lib/teeTimes";
 import { useAuth } from "@/contexts/AuthContext";
 import { useGroupData } from "@/contexts/GroupDataContext";
-import { calculatePlayingHandicap } from "@/lib/scoring";
+import { calculatePlayingHandicap, usesSlopeAdjustedPlayingHandicap } from "@/lib/scoring";
 import { normaliseGroupSettings } from "@/lib/settings";
 import { uploadFeedPostImages, validateImageFile } from "@/lib/storageUploads";
-import { buildPlayerRankings } from "@/lib/results";
-import {
-  computePlayedHoles,
-  computeMaxPlayedHoles,
-  isRoundComplete,
-  buildRankById,
-  seedZeroTotals,
-} from "@/lib/liveStandings";
+import { useLiveStandings } from "@/hooks/useLiveStandings";
 import type {
   AppUser,
-  HoleScore,
-  PlayerRanking,
   Post,
   Results,
   Round,
   RoundRsvp,
   RoundStatus,
-  Scorecard,
   SideClaim,
   SidePrizeType,
 } from "@/types";
@@ -95,11 +86,9 @@ const SECTIONS_BY_STATUS: Record<RoundStatus, SectionKey[]> = {
     "teeTimes",
     "courseInfo",
     "specialHoles",
-    "courseCard",
     "holeOverrides",
     "notes",
     "activity",
-    "adminLink",
   ],
   // ── Live ── Primary scoring CTA first, then standings, then course context
   live: [
@@ -107,13 +96,11 @@ const SECTIONS_BY_STATUS: Record<RoundStatus, SectionKey[]> = {
     "rsvp",
     "liveStandings",
     "courseInfo",
-    "courseCard",
     "teeTimes",
     "specialHoles",
     "holeOverrides",
     "notes",
     "activity",
-    "adminLink",
   ],
   // ── Completed ── Results lead; tee times / side-claim selectors are omitted
   // because results already surface side winners via SideResultsList.
@@ -121,11 +108,9 @@ const SECTIONS_BY_STATUS: Record<RoundStatus, SectionKey[]> = {
     "results",
     "historicalImport",
     "courseInfo",
-    "courseCard",
     "holeOverrides",
     "notes",
     "activity",
-    "adminLink",
   ],
 };
 
@@ -138,10 +123,6 @@ export default function RoundDetailPage() {
   const [rsvps, setRsvps] = useState<RoundRsvp[]>([]);
   const [members, setMembers] = useState<AppUser[]>([]);
   const [sideClaims, setSideClaims] = useState<SideClaim[]>([]);
-  const [liveCards, setLiveCards] = useState<Scorecard[]>([]);
-  const [holeScoresByCardId, setHoleScoresByCardId] = useState<
-    Record<string, HoleScore[]>
-  >({});
   const [roundPosts, setRoundPosts] = useState<Post[]>([]);
   const [savingRsvp, setSavingRsvp] = useState(false);
   const [changingRsvp, setChangingRsvp] = useState(false);
@@ -247,48 +228,6 @@ export default function RoundDetailPage() {
   }, [roundId]);
 
   useEffect(() => {
-    if (!roundId || round?.status !== "live") {
-      setLiveCards([]);
-      return;
-    }
-    return subscribeScorecardsForRound(
-      roundId,
-      setLiveCards,
-      (err) => console.warn("Unable to subscribe to live scorecards", err)
-    );
-  }, [roundId, round?.status]);
-
-  const liveCardIdsKey = useMemo(
-    () => liveCards.map((c) => c.id).sort().join(","),
-    [liveCards]
-  );
-
-  useEffect(() => {
-    if (liveCards.length === 0) {
-      setHoleScoresByCardId({});
-      return;
-    }
-    const activeIds = new Set(liveCards.map((c) => c.id));
-    setHoleScoresByCardId((cur) =>
-      Object.fromEntries(Object.entries(cur).filter(([id]) => activeIds.has(id)))
-    );
-    const unsubs = liveCards.map((card) =>
-      subscribeHoleScores(
-        card.id,
-        (scores) => setHoleScoresByCardId((cur) => ({ ...cur, [card.id]: scores })),
-        (err) => console.warn(`Unable to subscribe to hole scores for ${card.id}`, err)
-      )
-    );
-    return () => unsubs.forEach((u) => u());
-    // Deliberately keyed on the stable set of card ids, not the `liveCards`
-    // array reference: resubscribing every per-card hole-score listener on
-    // every unrelated scorecard field update churns the same Firestore watch
-    // targets fast enough to trip an internal SDK assertion
-    // (INTERNAL ASSERTION FAILED: Unexpected state).
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [liveCardIdsKey]);
-
-  useEffect(() => {
     if (!roundId) return;
     return subscribeRoundLinkedPosts(
       roundId,
@@ -301,54 +240,21 @@ export default function RoundDetailPage() {
     );
   }, [roundId]);
 
-  const prevRankByIdRef = useRef<Record<string, number>>({});
-  const lastProgressKeyRef = useRef<number | null>(null);
-
-  const playedHolesByPlayerId = useMemo(() => {
-    const map: Record<string, number> = {};
-    liveCards.forEach((card) => {
-      map[card.playerId] = computePlayedHoles(holeScoresByCardId[card.id] ?? []);
-    });
-    return map;
-  }, [liveCards, holeScoresByCardId]);
-
-  const maxPlayedHoles = computeMaxPlayedHoles(playedHolesByPlayerId);
-  const roundComplete = isRoundComplete(playedHolesByPlayerId);
-
-  const rankings = useMemo<PlayerRanking[]>(() => {
-    if (!round) return [];
-    const seeded = seedZeroTotals(liveCards, round.format);
-    return buildPlayerRankings({
-      round,
-      scorecards: seeded,
-      holeScoresByCardId,
-      members,
-      settings: group?.settings,
-    });
-  }, [round, liveCards, holeScoresByCardId, members, group?.settings]);
-
-  const currentRankById = useMemo(() => buildRankById(rankings), [rankings]);
-
-  // Snapshot the previous-hole rank map only when the field's furthest
-  // progress advances, so movement arrows reflect "since the last hole"
-  // rather than recalculating on every single keystroke.
-  useEffect(() => {
-    if (lastProgressKeyRef.current !== maxPlayedHoles) {
-      lastProgressKeyRef.current = maxPlayedHoles;
-      prevRankByIdRef.current = currentRankById;
-    }
-  }, [maxPlayedHoles, currentRankById]);
-
-  const lastHolePointsByPlayerId = useMemo(() => {
-    const map: Record<string, number | null> = {};
-    liveCards.forEach((card) => {
-      const holes = holeScoresByCardId[card.id] ?? [];
-      const thru = computePlayedHoles(holes);
-      const lastHole = holes.find((h) => h.holeNumber === thru);
-      map[card.playerId] = lastHole?.stablefordPoints ?? null;
-    });
-    return map;
-  }, [liveCards, holeScoresByCardId]);
+  // Live (unofficial) standings — shared with the scoring screen's quick view.
+  const {
+    liveCards,
+    rankings,
+    playedHolesByPlayerId,
+    lastHolePointsByPlayerId,
+    prevRankById,
+    roundComplete,
+  } = useLiveStandings({
+    round,
+    members,
+    settings: group?.settings,
+    subscribeScorecardsForRound,
+    subscribeHoleScores,
+  });
 
   if (loading) {
     return (
@@ -432,7 +338,14 @@ export default function RoundDetailPage() {
     }
   };
   const specialHoles = getEffectiveSpecialHoles(round);
-  const { holes: viewerHoles, note: viewerNote } = getViewerHoles(round, appUser ?? null);
+  // ONE tee drives the card, the tee line and the playing HCP (same rule the
+  // scorecard uses): admin assignment → ladies' tee for women → default.
+  const { holes: viewerHoles, note: viewerNote, teeSet: viewerTeeSet } =
+    getViewerHoles(round, appUser ?? null);
+  const viewerTeeName = viewerTeeSet?.name ?? round.teeSetName;
+  const viewerPar = viewerTeeSet?.par ?? round.coursePar;
+  const viewerSlope = viewerTeeSet?.slopeRating ?? round.slopeRating;
+  const viewerCR = viewerTeeSet?.courseRating ?? round.courseRating;
   const groupSettings = normaliseGroupSettings(group?.settings);
   const myMember = appUser ? groupMembers.find((m) => m.userId === appUser.uid) : null;
   const myPlayingHandicap =
@@ -440,9 +353,9 @@ export default function RoundDetailPage() {
       ? calculatePlayingHandicap({
           handicap: myMember.currentHandicap,
           mode: groupSettings.handicapMode,
-          slopeRating: round.slopeRating,
-          courseRating: round.courseRating,
-          coursePar: round.coursePar,
+          slopeRating: viewerSlope,
+          courseRating: viewerCR,
+          coursePar: viewerPar,
           gender: appUser?.gender,
         })
       : null;
@@ -570,7 +483,7 @@ export default function RoundDetailPage() {
           format={round.format}
           playedHolesByPlayerId={playedHolesByPlayerId}
           lastHolePointsByPlayerId={lastHolePointsByPlayerId}
-          prevRankById={prevRankByIdRef.current}
+          prevRankById={prevRankById}
           roundComplete={roundComplete}
           currentUserId={appUser?.uid}
         />
@@ -642,18 +555,19 @@ export default function RoundDetailPage() {
         <h2 className="font-semibold text-ink-title">Course Info</h2>
         <div className="text-sm text-ink-body space-y-2">
           <p className="font-medium text-ink-title">{round.courseName}</p>
-          {round.teeSetName && (
+          {viewerTeeName && (
             <p className="text-xs text-ink-muted">
-              {round.teeSetName} tees · Par {round.coursePar ?? "—"}
-              {round.slopeRating ? ` · Slope ${round.slopeRating}` : ""}
-              {round.courseRating ? ` · CR ${round.courseRating}` : ""}
+              <span className="font-medium text-ink-body">Your tee:</span>{" "}
+              {viewerTeeName} · Par {viewerPar ?? "—"}
+              {viewerSlope ? ` · Slope ${viewerSlope}` : ""}
+              {viewerCR ? ` · CR ${viewerCR}` : ""}
             </p>
           )}
           {myPlayingHandicap != null && (
             <p className="text-xs text-ink-muted">
               Your playing HCP:{" "}
               <span className="font-semibold text-ink-title">{myPlayingHandicap}</span>
-              {groupSettings.handicapMode === "slope_adjusted" && (
+              {usesSlopeAdjustedPlayingHandicap(groupSettings.handicapMode) && (
                 <span className="ml-1 text-ink-hint">(slope adjusted)</span>
               )}
             </p>
@@ -672,6 +586,16 @@ export default function RoundDetailPage() {
             📍 Open in Maps
           </a>
         </div>
+        {viewerHoles.length === 18 && (
+          <CourseCardPreview
+            embedded
+            holes={viewerHoles}
+            distanceUnit={appUser?.distanceUnit ?? "meters"}
+            specialHoles={specialHoles}
+            teeSetName={viewerTeeName ?? undefined}
+            note={viewerNote ?? undefined}
+          />
+        )}
       </div>
     ),
 
@@ -682,7 +606,7 @@ export default function RoundDetailPage() {
           holes={viewerHoles}
           distanceUnit={appUser?.distanceUnit ?? "meters"}
           specialHoles={specialHoles}
-          teeSetName={round.teeSetName ?? undefined}
+          teeSetName={viewerTeeName ?? undefined}
           note={viewerNote ?? undefined}
         />
       );
@@ -692,9 +616,9 @@ export default function RoundDetailPage() {
       if (round.teeTimes.length === 0) return null;
       return (
         <div className="bg-surface-card rounded-2xl shadow-sm border border-surface-overlay p-4">
-          <h2 className="font-semibold text-ink-title mb-3">Tee Times</h2>
+          <h2 className="font-semibold text-ink-title mb-3">Groups</h2>
           <div className="divide-y divide-surface-overlay">
-            {round.teeTimes.map((teeTime) => {
+            {round.teeTimes.map((teeTime, groupIndex) => {
               const isMyGroup = appUser?.uid != null && teeTime.playerIds?.includes(appUser.uid);
               return (
                 <div
@@ -705,7 +629,10 @@ export default function RoundDetailPage() {
                 >
                   <div className="flex items-center gap-2">
                     <span className={`font-semibold ${isMyGroup ? "text-brand-700" : "text-ink-title"}`}>
-                      {teeTime.time ? formatTeeTime(teeTime.time) : "TBC"}
+                      Group {groupIndex + 1}
+                      <span className="ml-1.5 font-normal text-ink-muted">
+                        {teeTime.time ? formatTeeTime(teeTime.time) : "TBC"}
+                      </span>
                     </span>
                     {isMyGroup && (
                       <span className="rounded-full bg-brand-100 px-1.5 py-0.5 text-xs font-semibold text-brand-700">
@@ -731,6 +658,44 @@ export default function RoundDetailPage() {
         specialHoles.t2 ||
         specialHoles.t3;
       if (!hasSpecial) return null;
+      // Before (and after) play, pickers can't be used — show a one-line summary.
+      if (round.status !== "live" || round.resultsPublished) {
+        // Set holes show their number; unset ones show "TBC" so players know
+        // they're still to be announced rather than not running.
+        const set = [
+          specialHoles.ld ? `LD ${specialHoles.ld}` : null,
+          specialHoles.t2 ? `T2 ${specialHoles.t2}` : null,
+          specialHoles.t3 ? `T3 ${specialHoles.t3}` : null,
+        ].filter(Boolean);
+        const unset = [
+          specialHoles.ld ? null : "LD",
+          specialHoles.t2 ? null : "T2",
+          specialHoles.t3 ? null : "T3",
+        ].filter(Boolean);
+        const extras = [
+          ...set,
+          ...(unset.length > 0 && round.status === "upcoming" ? [`${unset.join(" · ")} TBC`] : []),
+        ];
+        return (
+          <div className="bg-surface-card rounded-2xl shadow-sm border border-surface-overlay px-4 py-3">
+            <div className="flex items-baseline justify-between gap-3">
+              <h2 className="font-semibold text-ink-title">Special Holes</h2>
+              <p className="text-right text-sm text-ink-body">
+                {specialHoles.ntp.length > 0 && (
+                  <span>NTP {specialHoles.ntp.join(" · ")}</span>
+                )}
+                {extras.length > 0 && (
+                  <span className="text-ink-muted">
+                    {specialHoles.ntp.length > 0 ? "  |  " : ""}
+                    {extras.join(" · ")}
+                  </span>
+                )}
+              </p>
+            </div>
+            <p className="mt-1 text-xs text-ink-hint">Winners are claimed once the round is live.</p>
+          </div>
+        );
+      }
       return (
         <div className="bg-surface-card rounded-2xl shadow-sm border border-surface-overlay p-4">
           <h2 className="font-semibold text-ink-title mb-3">Special Holes</h2>
@@ -748,7 +713,7 @@ export default function RoundDetailPage() {
             ))}
             {specialHoles.ld && (
               <SideClaimSelect
-                label={`Longest Drive - Hole ${specialHoles.ld}`}
+                label={sidePrizeLabel("ld", specialHoles.ld)}
                 claim={getClaim("ld", specialHoles.ld)}
                 members={members}
                 disabled={round.status !== "live" || round.resultsPublished}
@@ -758,7 +723,7 @@ export default function RoundDetailPage() {
             )}
             {specialHoles.t2 && (
               <SideClaimSelect
-                label={`T2 - Hole ${specialHoles.t2}`}
+                label={sidePrizeLabel("t2", specialHoles.t2)}
                 claim={getClaim("t2", specialHoles.t2)}
                 members={members}
                 disabled={round.status !== "live" || round.resultsPublished}
@@ -768,7 +733,7 @@ export default function RoundDetailPage() {
             )}
             {specialHoles.t3 && (
               <SideClaimSelect
-                label={`T3 - Hole ${specialHoles.t3}`}
+                label={sidePrizeLabel("t3", specialHoles.t3)}
                 claim={getClaim("t3", specialHoles.t3)}
                 members={members}
                 disabled={round.status !== "live" || round.resultsPublished}
@@ -899,6 +864,15 @@ export default function RoundDetailPage() {
             {statusLabel}
           </span>
           <span className="text-xs text-ink-hint">{getRoundLabel(round)} · {round.season}</span>
+          {canAccessAdmin && (
+            <Link
+              href={`/admin/rounds/${round.id}`}
+              aria-label="Edit round in admin"
+              className="ml-auto inline-flex items-center gap-1 rounded-full border border-surface-overlay bg-surface-card px-3 py-1 text-xs font-semibold text-ink-body hover:bg-surface-muted"
+            >
+              <span aria-hidden>✎</span> Edit
+            </Link>
+          )}
         </div>
         <h1 className="text-2xl font-bold text-ink-title leading-tight">{round.courseName}</h1>
         <p className="text-ink-muted mt-1">
@@ -909,8 +883,10 @@ export default function RoundDetailPage() {
 
       {/* ── Scoring format badge — always shown ─────────────────────────── */}
       <div className="flex gap-2">
-        <span className={`text-sm font-medium px-3 py-1.5 rounded-full ${
-          round.format === "stableford" ? "bg-brand-100 text-brand-700" : "bg-blue-100 text-blue-700"
+        <span className={`text-sm font-semibold px-3 py-1 rounded-full border ${
+          round.format === "stableford"
+            ? "border-brand-500 bg-transparent text-brand-600"
+            : "border-blue-400 bg-transparent text-blue-500"
         }`}>
           {round.format === "stableford" ? "🏌️ Stableford" : "📊 Stroke Play"}
         </span>
@@ -1222,9 +1198,9 @@ function SideResultsList({ results }: { results: Results }) {
       label: `NTP - Hole ${result.holeNumber}`,
       result,
     })),
-    { label: `Longest Drive - Hole ${results.sideResults.ld.holeNumber}`, result: results.sideResults.ld },
-    { label: `T2 - Hole ${results.sideResults.t2.holeNumber}`, result: results.sideResults.t2 },
-    { label: `T3 - Hole ${results.sideResults.t3.holeNumber}`, result: results.sideResults.t3 },
+    { label: sidePrizeLabel("ld", results.sideResults.ld.holeNumber), result: results.sideResults.ld },
+    { label: sidePrizeLabel("t2", results.sideResults.t2.holeNumber), result: results.sideResults.t2 },
+    { label: sidePrizeLabel("t3", results.sideResults.t3.holeNumber), result: results.sideResults.t3 },
   ].filter(({ result }) => result.holeNumber > 0);
 
   if (sideResults.length === 0) return null;

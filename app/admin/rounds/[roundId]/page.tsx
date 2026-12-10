@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
 import { useParams } from "next/navigation";
 import { format } from "date-fns";
 import { type TeeTimeDraftValue } from "@/components/TeeTimesEditor";
@@ -23,10 +24,7 @@ import {
 } from "@/lib/firestore";
 import { buildPlayerRankings } from "@/lib/results";
 import { useAuth } from "@/contexts/AuthContext";
-import {
-  type SeededCourse,
-  getParThreeHoles,
-} from "@/lib/courseData";
+import { canResnapshot } from "@/lib/courseSnapshot";
 import { getRoundLabel } from "@/lib/roundDisplay";
 import {
   getTeeTimeGroupLabel,
@@ -35,15 +33,14 @@ import {
 import RoundDetailsForm, {
   type RoundFormSavePayload,
 } from "@/components/admin/RoundDetailsForm";
+import NotifyPlayersSection from "@/components/admin/NotifyPlayersSection";
 import RsvpRosterSection from "@/components/admin/RsvpRosterSection";
 import RoundStatusSection from "@/components/admin/RoundStatusSection";
 import CloseOutSection from "@/components/admin/CloseOutSection";
-import CourseCorrectionsSection from "@/components/admin/CourseCorrectionsSection";
 import RoundInfoSection from "@/components/admin/RoundInfoSection";
 import DangerZoneSection from "@/components/admin/DangerZoneSection";
 import type {
   AppUser,
-  CourseTeeSet,
   Group,
   HoleScore,
   Round,
@@ -104,7 +101,7 @@ function buildSideWinnerMap(claims: SideClaim[]) {
 
 export default function AdminRoundDetailPage() {
   const { roundId } = useParams<{ roundId: string }>();
-  const { appUser } = useAuth();
+  const { appUser, isAdmin } = useAuth();
 
   // Shared data
   const [round, setRound] = useState<Round | null>(null);
@@ -115,6 +112,16 @@ export default function AdminRoundDetailPage() {
 
   // Scorecards & scoring
   const [scorecards, setScorecards] = useState<Scorecard[]>([]);
+
+  /**
+   * R3 — course data may only be rebuilt while the round is upcoming and has
+   * no scorecards. The UI disables the pickers; firestore.rules enforce it.
+   */
+  const courseGate = useMemo(
+    () => canResnapshot(round?.status ?? "upcoming", scorecards.length),
+    [round?.status, scorecards.length]
+  );
+
   const [holeScoresByCardId, setHoleScoresByCardId] = useState<
     Record<string, HoleScore[]>
   >({});
@@ -362,10 +369,44 @@ export default function AdminRoundDetailPage() {
     }
   };
 
-  const handleSaveDetails = async (
-    payload: RoundFormSavePayload,
-    notifyPlayers: boolean
-  ) => {
+  /**
+   * Brief 2 — notifying players is a separate, deliberate act, not a variant
+   * of save. It opens RSVPs, creates a pending RSVP for anyone without one,
+   * and sends a notification to every active member.
+   */
+  // Dashboard checklist links land on a section (#tee-times, #prize-holes,
+  // #tee-assignments). Those only exist once the round has loaded.
+  useEffect(() => {
+    if (loading || typeof window === "undefined" || !window.location.hash) return;
+    const target = document.getElementById(window.location.hash.slice(1));
+    if (target) {
+      window.setTimeout(() => target.scrollIntoView({ behavior: "smooth", block: "start" }), 50);
+    }
+  }, [loading]);
+
+  const handleNotifyPlayers = async () => {
+    if (!round) return;
+    setSaving(true);
+    try {
+      await notifyRoundPlayers({
+        round,
+        activeUsers: members,
+        mode: round.rsvpOpen ? "updated" : "created",
+      });
+      const refreshed = await getRound(round.id);
+      if (refreshed) setRound(refreshed);
+      setSuccess(
+        `Notified ${members.length} player${members.length === 1 ? "" : "s"}`
+      );
+      setTimeout(() => setSuccess(""), 3000);
+    } catch {
+      setDetailsError("Failed to notify players.");
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleSaveDetails = async (payload: RoundFormSavePayload) => {
     if (!round) return;
     setSaving(true);
     setDetailsError("");
@@ -384,8 +425,6 @@ export default function AdminRoundDetailPage() {
         ...round,
         ...payload,
         playerTeeAssignments: savedPlayerTeeAssignments,
-        rsvpOpen: notifyPlayers ? true : round.rsvpOpen,
-        rsvpNotifiedAt: notifyPlayers ? new Date() : round.rsvpNotifiedAt,
       };
 
       const teeTimesChanged =
@@ -402,20 +441,43 @@ export default function AdminRoundDetailPage() {
         payload.teeTimes
       );
 
-      await updateRound(round.id, {
-        ...payload,
-        playerTeeAssignments: savedPlayerTeeAssignments,
-        rsvpOpen: notifyPlayers ? true : round.rsvpOpen,
-        rsvpNotifiedAt: notifyPlayers ? new Date() : round.rsvpNotifiedAt,
-      });
+      // R4 — a sealed round's course data is never written back, not even
+      // as an identical value. firestore.rules rejects it either way; this
+      // keeps the client honest about what it is actually changing.
+      const {
+        courseSnapshot,
+        courseHoles,
+        availableTeeSets,
+        coursePar,
+        courseRating,
+        slopeRating,
+        courseSource,
+        teeSetId,
+        teeSetName,
+        courseId,
+        ...roundFields
+      } = payload;
 
-      if (notifyPlayers) {
-        await notifyRoundPlayers({
-          round: updatedRound,
-          activeUsers: members,
-          mode: round.rsvpOpen ? "updated" : "created",
-        });
-      }
+      const coursePatch = courseGate.allowed
+        ? {
+            courseSnapshot,
+            courseHoles,
+            availableTeeSets,
+            coursePar,
+            courseRating,
+            slopeRating,
+            courseSource,
+            teeSetId,
+            teeSetName,
+            courseId,
+          }
+        : {};
+
+      await updateRound(round.id, {
+        ...roundFields,
+        ...coursePatch,
+        playerTeeAssignments: savedPlayerTeeAssignments,
+      });
 
       if (alertRecipientIds.length > 0 && teeTimesChanged) {
         await createNotificationsForUsers({
@@ -445,11 +507,7 @@ export default function AdminRoundDetailPage() {
 
       setRound(updatedRound);
       setPlayerTeeAssignments(savedPlayerTeeAssignments);
-      setSuccess(
-        notifyPlayers
-          ? "Round details saved and players notified"
-          : "Round details updated"
-      );
+      setSuccess("Round details updated");
       setTimeout(() => setSuccess(""), 3000);
     } catch {
       setDetailsError("Failed to save round details. Please try again.");
@@ -491,38 +549,6 @@ export default function AdminRoundDetailPage() {
     } finally {
       setSaving(false);
     }
-  };
-
-  const handleRefreshCourseData = async (
-    selectedCourse: SeededCourse,
-    refreshableTeeSet: CourseTeeSet
-  ) => {
-    if (!round) return;
-    setSaving(true);
-    const refreshedSpecialHoles = {
-      ...round.specialHoles,
-      ntp: getParThreeHoles(refreshableTeeSet),
-    };
-    const refreshedCourseDetails = {
-      courseId: selectedCourse.id,
-      courseName: selectedCourse.name,
-      teeSetId: refreshableTeeSet.id,
-      teeSetName: refreshableTeeSet.name,
-      coursePar: refreshableTeeSet.par,
-      courseRating: refreshableTeeSet.courseRating,
-      slopeRating: refreshableTeeSet.slopeRating,
-      courseHoles: refreshableTeeSet.holes,
-      availableTeeSets: selectedCourse.teeSets,
-      playerTeeAssignments: {},
-      courseSource: refreshableTeeSet.source,
-      specialHoles: refreshedSpecialHoles,
-    };
-    await updateRound(round.id, refreshedCourseDetails);
-    setRound({ ...round, ...refreshedCourseDetails });
-    setPlayerTeeAssignments({});
-    setSuccess("Course data refreshed from GolfCourseAPI");
-    setSaving(false);
-    setTimeout(() => setSuccess(""), 3000);
   };
 
   const updateSideWinner = async (
@@ -591,18 +617,26 @@ export default function AdminRoundDetailPage() {
         playersSummary={`Showing accepted players only: ${acceptedMembers.length}`}
         emptyPlayersMessage={
           round.rsvpOpen
-            ? "No accepted players yet. Tee-time groups can be filled after players RSVP."
-            : "No RSVP'd players yet. Use Save & Notify Players first, then assign tee times after members respond."
+            ? "No accepted players yet. Groups can be filled once players RSVP."
+            : "No RSVP'd players yet. Use Notify players above, then fill groups once members respond."
         }
         teeTimes={teeTimes}
         onTeeTimes={setTeeTimes}
         playerTeeAssignments={playerTeeAssignments}
         onPlayerTeeAssignmentsChange={setPlayerTeeAssignments}
-        onRefreshCourseData={handleRefreshCourseData}
-        refreshing={saving}
+        courseLocked={courseGate.allowed === false}
+        courseLockReason={courseGate.reason}
         onSave={handleSaveDetails}
         saving={saving}
         error={detailsError}
+      />
+
+      {/* Notify players — a deliberate act, not a variant of save */}
+      <NotifyPlayersSection
+        round={round}
+        recipientCount={members.length}
+        onNotify={handleNotifyPlayers}
+        busy={saving}
       />
 
       {/* RSVP roster: view and respond on behalf of players */}
@@ -640,14 +674,22 @@ export default function AdminRoundDetailPage() {
         />
       )}
 
-      {/* Course corrections: par fixes, rating/slope, stroke indexes */}
-      <CourseCorrectionsSection
-        round={round}
-        group={group}
-        appUser={appUser}
-        onRoundChange={setRound}
-        onSuccess={showSuccess}
-      />
+      {/* Rebuild scoring from the gross scores already entered */}
+      {isAdmin && scorecards.length > 0 && (
+        <div className="rounded-2xl border border-surface-overlay bg-surface-muted p-4">
+          <p className="text-xs font-semibold text-ink-body">Reconcile scoring</p>
+          <p className="mt-1 text-xs text-ink-muted">
+            If handicaps were wrong when the cards were started, rebuild strokes
+            and points from the gross scores already entered. Dry run first.
+          </p>
+          <Link
+            href={`/admin/rounds/${round.id}/reconcile`}
+            className="mt-2 inline-block text-xs font-semibold text-brand-700 hover:text-brand-800"
+          >
+            Open reconcile →
+          </Link>
+        </div>
+      )}
 
       {/* Quick info read-out */}
       <RoundInfoSection round={round} group={group} />

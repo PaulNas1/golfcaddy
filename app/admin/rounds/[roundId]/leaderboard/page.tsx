@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import { sidePrizeLabel } from "@/lib/sidePrizes";
 import { useParams, useRouter } from "next/navigation";
 import { format } from "date-fns";
 import {
@@ -26,6 +27,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { getEffectiveSpecialHoles } from "@/lib/courseData";
 import { getRoundLabel } from "@/lib/roundDisplay";
 import { buildPlayerRankings } from "@/lib/results";
+import { placeholderPlayerName } from "@/lib/memberNames";
 import type {
   Round,
   Scorecard,
@@ -245,7 +247,7 @@ export default function AdminRoundLeaderboardPage() {
 
   const getPlayerName = (playerId: string) =>
     members.find((u) => u.uid === playerId)?.displayName ??
-    `Player ${playerId.slice(0, 6)}`;
+    placeholderPlayerName(playerId);
 
   const playerOptions = members
     .map((member) => ({
@@ -372,6 +374,9 @@ export default function AdminRoundLeaderboardPage() {
         availableTeeSets: round.availableTeeSets,
         playerTeeAssignments: {},
         courseSource: round.courseSource,
+        // Carried forward, not re-read from the catalogue: the new round is
+        // upcoming, so it can be refreshed in the editor if the course changed.
+        courseSnapshot: round.courseSnapshot,
         date: new Date(rebookDate),
         season: parsedSeason,
         roundNumber: parsedRoundNumber,
@@ -568,7 +573,7 @@ export default function AdminRoundLeaderboardPage() {
           ))}
           {specialHoles?.ld && (
             <WinnerSelect
-              label={`Longest Drive - Hole ${specialHoles.ld}`}
+              label={sidePrizeLabel("ld", specialHoles.ld)}
               value={sideWinnerIds.ld ?? ""}
               options={playerOptions}
               onChange={(winnerId) =>
@@ -578,7 +583,7 @@ export default function AdminRoundLeaderboardPage() {
           )}
           {specialHoles?.t2 && (
             <WinnerSelect
-              label={`T2 - Hole ${specialHoles.t2}`}
+              label={sidePrizeLabel("t2", specialHoles.t2)}
               value={sideWinnerIds.t2 ?? ""}
               options={playerOptions}
               onChange={(winnerId) =>
@@ -588,7 +593,7 @@ export default function AdminRoundLeaderboardPage() {
           )}
           {specialHoles?.t3 && (
             <WinnerSelect
-              label={`T3 - Hole ${specialHoles.t3}`}
+              label={sidePrizeLabel("t3", specialHoles.t3)}
               value={sideWinnerIds.t3 ?? ""}
               options={playerOptions}
               onChange={(winnerId) =>

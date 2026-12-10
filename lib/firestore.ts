@@ -53,18 +53,38 @@ import type {
   PostComment,
   HandicapHistory,
   NotificationType,
-  CourseCorrection,
+  Course,
+  CourseSnapshot,
+  CourseTee,
+  SnapshotTee,
+  TeeHole,
 } from "@/types";
+import { DocIdProblems } from "./docIds";
+import {
+  calculateWhsHandicap,
+  getWhsHandicapTransition,
+  resolveWhsSeed,
+} from "./handicapEngine";
+import type { WhsCalculation, WhsRoundInput, WhsSeed } from "./handicapEngine";
 import {
   buildSeasonStandings,
   calculateHandicapTransition,
+  collectSidePrizeWinners,
+  getPublishHandicapTransition,
   getAverageStableford,
   getBestStableford,
   getSeasonStandingId,
   inferHandicapStatus,
 } from "./season";
+import {
+  assertRankingsHaveRealNames,
+  resolveMemberSnapshotName,
+} from "./memberNames";
 import { withSeededCourseData } from "./courseData";
+import { legacyRoundFieldsFromSnapshot } from "./courseSnapshot";
+import type { LegacyCorrection } from "./courseMigration";
 import { DEFAULT_GROUP_SETTINGS, normaliseGroupSettings } from "./settings";
+import { applyPointsEligibility } from "./results";
 import { sendPushNotificationsToUsers } from "./pushClient";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
@@ -206,6 +226,56 @@ function shouldSyncMemberSeasonSnapshot(
   return (group?.currentSeason ?? season) === season;
 }
 
+/**
+ * Read a round's frozen course snapshot back out (R1).
+ *
+ * Returns null for rounds created before Brief 1 — callers fall back to the
+ * legacy `courseHoles` / `availableTeeSets` fields in that case.
+ */
+const mapCourseSnapshot = (raw: unknown): CourseSnapshot | null => {
+  if (!raw || typeof raw !== "object") return null;
+  const data = raw as Record<string, unknown>;
+  if (!Array.isArray(data.tees)) return null;
+
+  const tees: SnapshotTee[] = data.tees.map((entry) => {
+    const tee = (entry ?? {}) as Record<string, unknown>;
+    const holes: TeeHole[] = Array.isArray(tee.holes)
+      ? tee.holes.map((holeEntry, position) => {
+          const hole = (holeEntry ?? {}) as Record<string, unknown>;
+          return {
+            hole: typeof hole.hole === "number" ? hole.hole : position + 1,
+            par: typeof hole.par === "number" ? hole.par : 0,
+            index: typeof hole.index === "number" ? hole.index : 0,
+            metres: typeof hole.metres === "number" ? hole.metres : 0,
+          };
+        })
+      : [];
+
+    return {
+      teeId: typeof tee.teeId === "string" ? tee.teeId : "",
+      name: typeof tee.name === "string" ? tee.name : "",
+      gender:
+        tee.gender === "women" || tee.gender === "mixed" ? tee.gender : "men",
+      courseRating:
+        typeof tee.courseRating === "number" ? tee.courseRating : null,
+      slope: typeof tee.slope === "number" ? tee.slope : null,
+      par:
+        typeof tee.par === "number"
+          ? tee.par
+          : holes.reduce((total, hole) => total + hole.par, 0),
+      holes,
+    };
+  });
+
+  return {
+    courseId: typeof data.courseId === "string" ? data.courseId : "",
+    courseName: typeof data.courseName === "string" ? data.courseName : "",
+    holeCount: typeof data.holeCount === "number" ? data.holeCount : 18,
+    snapshotAt: toDate(data.snapshotAt as Timestamp | Date | null | undefined),
+    tees,
+  };
+};
+
 const mapRound = (
   d: QueryDocumentSnapshot<DocumentData> | DocumentSnapshot<DocumentData>
 ): Round => {
@@ -243,10 +313,12 @@ const mapRound = (
         ? data.playerTeeAssignments
         : {},
     courseSource: data.courseSource ?? null,
+    courseSnapshot: mapCourseSnapshot(data.courseSnapshot),
     rsvpOpen: data.rsvpOpen ?? false,
     rsvpNotifiedAt: data.rsvpNotifiedAt
       ? toDate(data.rsvpNotifiedAt)
       : null,
+    rsvpNudgedAt: data.rsvpNudgedAt ? toDate(data.rsvpNudgedAt) : null,
     specialHoles: data.specialHoles ?? {
       ntp: [],
       ld: null,
@@ -633,6 +705,8 @@ type RebuiltSeasonHandicap = {
   currentHandicap: number;
   handicapStatus: "official" | "provisional";
   officialHandicapAssignedAt: Date | null;
+  /** GA-style mode only: the full record replay, for the preview. */
+  whs: { calculation: WhsCalculation; seedSource: "admin" | "probation" | "fallback" } | null;
   historyEntries: Array<
     Omit<HandicapHistory, "id" | "createdAt" | "changedBy" | "changedByName">
   >;
@@ -712,12 +786,19 @@ function rebuildSeasonHandicapHistory({
   seasonHistory,
   handicapRoundsWindow,
   handicapBestX,
+  whs,
 }: {
   standings: SeasonStanding[];
   membersById: Map<string, Member>;
   seasonHistory: HandicapHistory[];
   handicapRoundsWindow: number;
   handicapBestX: number;
+  /** Set when the group is in GA-style (WHS) mode. */
+  whs?: {
+    roundsByMember: Map<string, WhsRoundInput[]>;
+    /** All seasons, minus the published rows being rebuilt. */
+    seedHistoryByMember: Map<string, HandicapHistory[]>;
+  };
 }) {
   const seasonHistoryByMember = new Map<string, HandicapHistory[]>();
   seasonHistory.forEach((entry) => {
@@ -742,18 +823,50 @@ function rebuildSeasonHandicapHistory({
     let currentHandicap = baseline.currentHandicap;
     let handicapStatus = baseline.handicapStatus;
     let officialHandicapAssignedAt = baseline.officialHandicapAssignedAt;
+    const whsRounds = whs?.roundsByMember.get(standing.memberId) ?? [];
+    // GA-style: official players replay their WHS record from the seed;
+    // probation players use the stroke-card rule until they go official,
+    // and that handicap then seeds their record.
+    let whsSeed: (WhsSeed & { source: "admin" | "probation" | "fallback" }) | null =
+      whs && handicapStatus === "official"
+        ? resolveWhsSeed({
+            history: whs.seedHistoryByMember.get(standing.memberId) ?? [],
+            fallbackHandicap: currentHandicap,
+          })
+        : null;
 
     chronologicalResults.forEach((roundResult) => {
       cumulativeResults.push(roundResult);
-      const transition = calculateHandicapTransition({
-        currentHandicap,
-        handicapStatus,
-        officialHandicapAssignedAt,
-        roundResults: cumulativeResults,
-        window: handicapRoundsWindow,
-        bestX: handicapBestX,
-        effectiveAt: roundResult.date,
-      });
+      let transition: ReturnType<typeof calculateHandicapTransition>;
+      if (whsSeed) {
+        transition = getWhsHandicapTransition({
+          calculation: calculateWhsHandicap({
+            seed: whsSeed,
+            rounds: whsRounds.filter(
+              (round) => round.date.getTime() <= roundResult.date.getTime()
+            ),
+          }),
+          roundId: roundResult.roundId,
+          officialHandicapAssignedAt,
+        });
+      } else {
+        transition = calculateHandicapTransition({
+          currentHandicap,
+          handicapStatus,
+          officialHandicapAssignedAt,
+          roundResults: cumulativeResults,
+          window: handicapRoundsWindow,
+          bestX: handicapBestX,
+          effectiveAt: roundResult.date,
+        });
+        if (whs && transition.handicapStatus === "official") {
+          whsSeed = {
+            handicap: transition.nextHandicap,
+            date: roundResult.date,
+            source: "probation",
+          };
+        }
+      }
 
       historyEntries.push({
         groupId: standing.groupId,
@@ -783,10 +896,79 @@ function rebuildSeasonHandicapHistory({
       handicapStatus,
       officialHandicapAssignedAt,
       historyEntries,
+      whs: whsSeed
+        ? {
+            calculation: calculateWhsHandicap({ seed: whsSeed, rounds: whsRounds }),
+            seedSource: whsSeed.source,
+          }
+        : null,
     });
   });
 
   return rebuilt;
+}
+
+/**
+ * Every published Stableford card per player for GA-style (WHS) mode, across
+ * seasons up to `upToSeason`. Slope, rating and par come off the scorecard
+ * (the tee actually played), then the ladder row, then the round.
+ * `pending` is a round being published right now (not yet in Firestore).
+ */
+async function loadWhsRoundsByMember({
+  groupId,
+  upToSeason,
+  pending,
+}: {
+  groupId: string;
+  upToSeason: number;
+  pending?: { round: Round; results: Results; scorecards: Scorecard[] };
+}) {
+  const snap = await getDocs(
+    query(collection(db, "results"), where("groupId", "==", groupId))
+  );
+  const stored = await Promise.all(
+    snap.docs
+      .map(mapResults)
+      .filter(
+        (result) =>
+          result.season <= upToSeason && result.roundId !== pending?.round.id
+      )
+      .map(async (results) => {
+        const [round, scorecards] = await Promise.all([
+          getRound(results.roundId),
+          getScorecardsForRound(results.roundId),
+        ]);
+        return { round, results, scorecards };
+      })
+  );
+  const roundsByMember = new Map<string, WhsRoundInput[]>();
+  [...stored, ...(pending ? [pending] : [])].forEach(({ round, results, scorecards }) => {
+    const cardsByPlayer = new Map(scorecards.map((card) => [card.playerId, card]));
+    results.rankings.forEach((ranking) => {
+      const card = cardsByPlayer.get(ranking.playerId);
+      const rounds = roundsByMember.get(ranking.playerId) ?? [];
+      rounds.push({
+        roundId: results.roundId,
+        date: round?.date ?? results.publishedAt,
+        label: round ? `R${round.roundNumber} ${round.courseName}` : results.roundId,
+        stableford: ranking.stablefordTotal,
+        par: card?.coursePar ?? ranking.coursePar ?? round?.coursePar,
+        handicapAtTime: card?.handicapAtTime ?? ranking.handicap,
+        slopeRating: card?.slopeRating ?? ranking.slopeRating ?? round?.slopeRating,
+        courseRating: card?.courseRating ?? ranking.courseRating ?? round?.courseRating,
+      });
+      roundsByMember.set(ranking.playerId, rounds);
+    });
+  });
+  return roundsByMember;
+}
+
+function groupHistoryByMember(entries: HandicapHistory[]) {
+  const byMember = new Map<string, HandicapHistory[]>();
+  entries.forEach((entry) => {
+    byMember.set(entry.memberId, [...(byMember.get(entry.memberId) ?? []), entry]);
+  });
+  return byMember;
 }
 
 function getHistorySortTime(entry: Pick<HandicapHistory, "roundDate" | "createdAt">) {
@@ -1357,6 +1539,62 @@ export const notifyRoundPlayers = async ({
   });
 };
 
+/**
+ * Admin dashboard "Nudge": remind ONLY the active members who haven't
+ * answered the round's RSVP yet (in-app notification + push). Returns how
+ * many were nudged.
+ */
+export const nudgeRoundNonResponders = async ({
+  round,
+  activeUsers,
+}: {
+  round: Round;
+  activeUsers: AppUser[];
+}) => {
+  const rsvps = await getRoundRsvps(round.id);
+  const answered = new Set(
+    rsvps.filter((r) => r.status === "accepted" || r.status === "declined").map((r) => r.memberId)
+  );
+  const targets = activeUsers.filter((user) => !answered.has(user.uid));
+  if (targets.length === 0) return 0;
+
+  const title = `Round ${round.roundNumber}: are you in?`;
+  const body = `${round.courseName} · ${round.date.toLocaleDateString("en-AU", {
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  })}. Tap to RSVP.`;
+  const batch = writeBatch(db);
+  const baseId = `${round.id}_nudge_${Date.now()}`;
+  targets.forEach((user) => {
+    batch.set(doc(db, "notifications", `${baseId}_${user.uid}`), {
+      recipientId: user.uid,
+      groupId: round.groupId,
+      type: "round_announced",
+      title,
+      body,
+      deepLink: `/rounds/${round.id}`,
+      read: false,
+      roundId: round.id,
+      postId: null,
+      createdAt: serverTimestamp(),
+    });
+  });
+  batch.update(doc(db, "rounds", round.id), {
+    rsvpNudgedAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  await batch.commit();
+  await maybeSendPushNotification({
+    recipientUserIds: targets.map((user) => user.uid),
+    title,
+    body,
+    deepLink: `/rounds/${round.id}`,
+    type: "round_announced",
+  });
+  return targets.length;
+};
+
 const mapSideClaim = (
   d: QueryDocumentSnapshot<DocumentData> | DocumentSnapshot<DocumentData>
 ): SideClaim => {
@@ -1478,7 +1716,6 @@ export const deleteRoundCascade = async (roundId: string) => {
         getGroup(round.groupId),
       ])
     : [[], [], [], null];
-  const groupSettings = normaliseGroupSettings(group?.settings);
   const remainingSeasonResults = seasonResults.filter(
     (result) => result.roundId !== round.id
   );
@@ -1503,32 +1740,6 @@ export const deleteRoundCascade = async (roundId: string) => {
     standings.map((standing) => [standing.memberId, standing])
   );
   const membersById = new Map(groupMembers.map((member) => [member.id, member]));
-  const seasonHandicapHistory = shouldRebuildSeason
-    ? (
-        await getDocs(
-          query(
-            collection(db, "handicapHistory"),
-            where("groupId", "==", round.groupId)
-          )
-        )
-      ).docs
-        .map(mapHandicapHistory)
-        .filter((entry) => entry.season === round.season)
-    : [];
-  const rebuiltHandicaps = rebuildSeasonHandicapHistory({
-    standings,
-    membersById,
-    seasonHistory: seasonHandicapHistory,
-    handicapRoundsWindow: groupSettings.handicapRoundsWindow,
-    handicapBestX: groupSettings.handicapBestX,
-  });
-  const seasonHistoryByMemberId = new Map<string, HandicapHistory[]>();
-  seasonHandicapHistory.forEach((entry) => {
-    const existing = seasonHistoryByMemberId.get(entry.memberId) ?? [];
-    existing.push(entry);
-    seasonHistoryByMemberId.set(entry.memberId, existing);
-  });
-
   const writer = createBatchedWriter();
   let holeScoresDeleted = 0;
   let feedPostsDeleted = 0;
@@ -1575,9 +1786,12 @@ export const deleteRoundCascade = async (roundId: string) => {
     await writer.queue((batch) => batch.delete(sideClaimDoc.ref));
   }
 
-  const publishedSeasonHistoryDocs = shouldRebuildSeason
-    ? seasonHandicapHistory.filter((entry) => entry.source === "published_round")
-    : handicapHistorySnap.docs.map(mapHandicapHistory);
+  // Deleting a round never recalculates handicaps (FourPlay: season rules are
+  // locked and handicaps may have been set by hand). Only this round's own
+  // history rows are removed; everyone's current handicap is left as is.
+  const publishedSeasonHistoryDocs = handicapHistorySnap.docs
+    .map(mapHandicapHistory)
+    .filter((entry) => entry.roundId === round.id);
   for (const historyEntry of publishedSeasonHistoryDocs) {
     await writer.queue((batch) =>
       batch.delete(doc(db, "handicapHistory", historyEntry.id))
@@ -1599,16 +1813,15 @@ export const deleteRoundCascade = async (roundId: string) => {
 
   for (const standing of standings) {
     const member = membersById.get(standing.memberId);
+    const safeDisplayName = resolveMemberSnapshotName({
+      standingName: standing.memberName,
+      memberName: member?.displayName,
+      memberId: standing.memberId,
+    });
     const averageStableford = getAverageStableford(standing.roundResults);
     const { bestStableford, bestRoundId } = getBestStableford(
       standing.roundResults
     );
-    const rebuiltHandicap = rebuiltHandicaps.get(standing.memberId);
-    const nextHandicap =
-      rebuiltHandicap?.currentHandicap ?? member?.currentHandicap ?? 0;
-    const handicapStatus =
-      rebuiltHandicap?.handicapStatus ??
-      inferHandicapStatus(nextHandicap, member?.handicapStatus);
 
     await writer.queue((batch) =>
       batch.set(
@@ -1626,15 +1839,12 @@ export const deleteRoundCascade = async (roundId: string) => {
         {
           userId: standing.memberId,
           groupId: round.groupId,
-          displayName: standing.memberName,
+          ...(safeDisplayName ? { displayName: safeDisplayName } : {}),
           avatarUrl: member?.avatarUrl ?? null,
-          currentHandicap: nextHandicap,
-          handicapStatus,
-          officialHandicapAssignedAt:
-            rebuiltHandicap?.officialHandicapAssignedAt ??
-            (handicapStatus === "official"
-              ? member?.officialHandicapAssignedAt ?? new Date()
-              : null),
+          // Handicap fields deliberately NOT written here — see note above.
+          ...(member
+            ? {}
+            : { currentHandicap: 0, handicapStatus: "provisional", officialHandicapAssignedAt: null }),
           seasonYear: round.season,
           seasonPoints: standing.totalPoints,
           seasonRank: standing.currentRank,
@@ -1653,16 +1863,6 @@ export const deleteRoundCascade = async (roundId: string) => {
       )
     );
 
-    for (const historyEntry of rebuiltHandicap?.historyEntries ?? []) {
-      await writer.queue((batch) =>
-        batch.set(doc(db, "handicapHistory", `${historyEntry.roundId}_${standing.memberId}`), {
-          ...historyEntry,
-          changedBy: null,
-          changedByName: null,
-          createdAt: serverTimestamp(),
-        })
-      );
-    }
   }
 
   for (const standingId of Array.from(existingStandingIds)) {
@@ -1675,21 +1875,11 @@ export const deleteRoundCascade = async (roundId: string) => {
 
   for (const memberId of Array.from(affectedMemberIds)) {
     if (standingsByMemberId.has(memberId)) continue;
-    const member = membersById.get(memberId);
-    const baseline = getSeasonHandicapBaseline({
-      member,
-      seasonHistory: seasonHistoryByMemberId.get(memberId) ?? [],
-    });
+    // Handicap left untouched (delete never recalculates handicaps).
     await writer.queue((batch) =>
       batch.set(
         doc(db, "members", memberId),
         {
-          currentHandicap: baseline.currentHandicap,
-          handicapStatus: baseline.handicapStatus,
-          officialHandicapAssignedAt:
-            baseline.handicapStatus === "official"
-              ? baseline.officialHandicapAssignedAt
-              : null,
           seasonYear: round.season,
           seasonPoints: 0,
           seasonRank: null,
@@ -2046,11 +2236,17 @@ export const publishRoundResults = async (
   roundId: string,
   data: Omit<Results, "id" | "createdAt">
 ) => {
+  assertRankingsHaveRealNames(data.rankings ?? []);
   await setDoc(doc(db, "results", roundId), {
     ...data,
     createdAt: serverTimestamp(),
   });
 };
+
+const sidePrizeWhere = (prize: string, holeNumber: number | null) =>
+  holeNumber == null
+    ? prize.toUpperCase()
+    : `${prize.toUpperCase()} on hole ${holeNumber}`;
 
 export const publishRoundResultsWithStage3 = async ({
   round,
@@ -2065,6 +2261,7 @@ export const publishRoundResultsWithStage3 = async ({
   activeUsers: AppUser[];
   publishedBy: AppUser | null;
 }) => {
+  assertRankingsHaveRealNames(results.rankings ?? []);
   const publishedAt = results.publishedAt;
   const [seasonResults, previousStandings, groupMembers, group] =
     await Promise.all([
@@ -2074,6 +2271,57 @@ export const publishRoundResultsWithStage3 = async ({
       getGroup(round.groupId),
     ]);
   const groupSettings = normaliseGroupSettings(group?.settings);
+
+  // Every id below is read out of stored data. One bad value used to surface
+  // as "n.split is not a function" from deep inside the SDK, which named
+  // neither the record nor the field. Check them all up front and report them
+  // together, so a broken season is one fix rather than one attempt per record.
+  const idProblems = new DocIdProblems();
+  idProblems.check(round.id, `Round ${round.roundNumber} has no id`);
+  idProblems.check(round.groupId, `Round ${round.roundNumber} has no group`);
+  scorecards.forEach((card, position) => {
+    idProblems.check(card.id, `Scorecard ${position + 1} of this round has no id`);
+    idProblems.check(
+      card.playerId,
+      `Scorecard ${position + 1} of this round has no player`
+    );
+  });
+  results.rankings.forEach((ranking) => {
+    idProblems.check(
+      ranking.playerId,
+      `${ranking.playerName || "A player"} on this round's ladder has no player id`
+    );
+  });
+  seasonResults
+    .filter((seasonResult) => seasonResult.roundId !== round.id)
+    .forEach((seasonResult) => {
+      const label = `Season ${round.season} results record "${seasonResult.id}"`;
+      idProblems.check(seasonResult.roundId, `${label} has no round`);
+      seasonResult.rankings.forEach((ranking) => {
+        idProblems.check(
+          ranking.playerId,
+          `${label} lists ${ranking.playerName || "a player"} with no player id`
+        );
+      });
+      // A side-prize winner becomes a member id too, so a broken one is just
+      // as fatal as a broken ranking.
+      collectSidePrizeWinners(seasonResult.sideResults).forEach(
+        ({ prize, winnerId, holeNumber }) =>
+          idProblems.check(
+            winnerId,
+            `${label} has a ${sidePrizeWhere(prize, holeNumber)} winner whose player id`
+          )
+      );
+    });
+  collectSidePrizeWinners(results.sideResults).forEach(
+    ({ prize, winnerId, holeNumber }) =>
+      idProblems.check(
+        winnerId,
+        `This round's ${sidePrizeWhere(prize, holeNumber)} winner's player id`
+      )
+  );
+  idProblems.throwIfAny("Cannot publish these results");
+
   const membersById = new Map(groupMembers.map((member) => [member.id, member]));
   const previousRoundsPlayedByMember = new Map<string, number>();
 
@@ -2088,23 +2336,16 @@ export const publishRoundResultsWithStage3 = async ({
       });
     });
 
-  const rankings = results.rankings.map((ranking) => {
-    const completedRoundsBefore =
-      previousRoundsPlayedByMember.get(ranking.playerId) ?? 0;
-    const member = membersById.get(ranking.playerId);
-    const pointsEligible =
-      hasOfficialHandicap(member, member?.currentHandicap ?? ranking.handicap) ||
-      completedRoundsBefore >= groupSettings.minimumRoundsForPoints;
-
-    return {
-      ...ranking,
-      pointsAwarded: pointsEligible ? ranking.pointsAwarded : 0,
-      pointsEligible,
-      pointsIneligibleReason: pointsEligible
-        ? null
-        : `Needs ${groupSettings.minimumRoundsForPoints} completed rounds or an official handicap before earning ladder points.`,
-    };
-  });
+  // Only official handicaps earn points; probation players don't take a placing.
+  const rankings = applyPointsEligibility(
+    results.rankings,
+    (playerId) => {
+      const member = membersById.get(playerId);
+      const ranking = results.rankings.find((r) => r.playerId === playerId);
+      return hasOfficialHandicap(member, member?.currentHandicap ?? ranking?.handicap ?? 0);
+    },
+    groupSettings.pointsTable
+  );
 
   const officialResults: Results = {
     id: round.id,
@@ -2133,10 +2374,42 @@ export const publishRoundResultsWithStage3 = async ({
     updatedAt: publishedAt,
     settings: groupSettings,
   });
+  const standingProblems = new DocIdProblems();
+  standings.forEach((standing) =>
+    standingProblems.check(
+      standing.memberId,
+      `${standing.memberName || "A player"} in the season ${round.season} ladder has no member id`
+    )
+  );
+  standingProblems.throwIfAny("Cannot publish these results");
+
+  // GA-style (WHS): each player's record is replayed from their seed. Only
+  // loaded in that mode, so Local / Slope-adjusted publishes are unchanged.
+  const whs =
+    groupSettings.handicapMode === "ga_whs"
+      ? await Promise.all([
+          loadWhsRoundsByMember({
+            groupId: round.groupId,
+            upToSeason: round.season,
+            pending: { round, results: officialResults, scorecards },
+          }),
+          getDocs(
+            query(collection(db, "handicapHistory"), where("groupId", "==", round.groupId))
+          ),
+        ]).then(([roundsByMember, historySnap]) => ({
+          roundsByMember,
+          historyByMember: groupHistoryByMember(historySnap.docs.map(mapHandicapHistory)),
+        }))
+      : null;
+
   const usersById = new Map(activeUsers.map((user) => [user.uid, user]));
   const batch = writeBatch(db);
   const author = publishedBy ?? activeUsers.find((user) => user.role === "admin");
   const handicapChangedMemberIds: string[] = [];
+  // Only players in this round get a handicap update (see getPublishHandicapTransition).
+  const playedThisRoundIds = new Set(
+    officialResults.rankings.map((ranking) => ranking.playerId)
+  );
   batch.set(doc(db, "results", round.id), {
     ...results,
     rankings,
@@ -2159,6 +2432,12 @@ export const publishRoundResultsWithStage3 = async ({
   standings.forEach((standing) => {
     const member = membersById.get(standing.memberId);
     const user = usersById.get(standing.memberId);
+    const safeDisplayName = resolveMemberSnapshotName({
+      standingName: standing.memberName,
+      userName: user?.displayName,
+      memberName: member?.displayName,
+      memberId: standing.memberId,
+    });
     const averageStableford = getAverageStableford(standing.roundResults);
     const { bestStableford, bestRoundId } = getBestStableford(
       standing.roundResults
@@ -2169,7 +2448,25 @@ export const publishRoundResultsWithStage3 = async ({
         (ranking) => ranking.playerId === standing.memberId
       )?.handicap ??
       0;
-    const handicapOutcome = calculateHandicapTransition({
+    const playedThisRound = playedThisRoundIds.has(standing.memberId);
+    const handicapOutcome =
+      whs &&
+      playedThisRound &&
+      inferHandicapStatus(currentHandicap, member?.handicapStatus) === "official"
+        ? getWhsHandicapTransition({
+            calculation: calculateWhsHandicap({
+              seed: resolveWhsSeed({
+                history: whs.historyByMember.get(standing.memberId) ?? [],
+                fallbackHandicap: currentHandicap,
+              }),
+              rounds: whs.roundsByMember.get(standing.memberId) ?? [],
+            }),
+            roundId: round.id,
+            officialHandicapAssignedAt: member?.officialHandicapAssignedAt ?? null,
+          })
+        : getPublishHandicapTransition(
+      playedThisRound,
+      {
       currentHandicap,
       handicapStatus: inferHandicapStatus(
         currentHandicap,
@@ -2180,16 +2477,22 @@ export const publishRoundResultsWithStage3 = async ({
       window: groupSettings.handicapRoundsWindow,
       bestX: groupSettings.handicapBestX,
       effectiveAt: publishedAt,
-    });
+      }
+    );
     const memberRef = doc(db, "members", standing.memberId);
     const memberStats = {
       userId: standing.memberId,
       groupId: round.groupId,
-      displayName: standing.memberName,
+      ...(safeDisplayName ? { displayName: safeDisplayName } : {}),
       avatarUrl: user?.avatarUrl ?? member?.avatarUrl ?? null,
-      currentHandicap: handicapOutcome.nextHandicap,
-      handicapStatus: handicapOutcome.handicapStatus,
-      officialHandicapAssignedAt: handicapOutcome.officialHandicapAssignedAt,
+      // Non-players: handicap fields are left untouched (not written at all).
+      ...(handicapOutcome
+        ? {
+            currentHandicap: handicapOutcome.nextHandicap,
+            handicapStatus: handicapOutcome.handicapStatus,
+            officialHandicapAssignedAt: handicapOutcome.officialHandicapAssignedAt,
+          }
+        : {}),
       seasonYear: round.season,
       seasonPoints: standing.totalPoints,
       seasonRank: standing.currentRank,
@@ -2218,6 +2521,8 @@ export const publishRoundResultsWithStage3 = async ({
       memberStats,
       { merge: true }
     );
+
+    if (!handicapOutcome) return; // sat this round out: no history row, no notification
 
     batch.set(doc(db, "handicapHistory", `${round.id}_${standing.memberId}`), {
       groupId: round.groupId,
@@ -2434,6 +2739,40 @@ export const getLatestHandicapHistoryForMemberSeason = async (
   return history[0] ?? null;
 };
 
+async function loadWhsRebuildInputs({
+  groupId,
+  season,
+  allHistory,
+}: {
+  groupId: string;
+  season: number;
+  allHistory: HandicapHistory[];
+}) {
+  return {
+    roundsByMember: await loadWhsRoundsByMember({ groupId, upToSeason: season }),
+    // The season's published rows are what is being rebuilt, so they cannot
+    // seed it; later seasons' admin entries don't apply to an older season.
+    seedHistoryByMember: groupHistoryByMember(
+      allHistory.filter(
+        (entry) =>
+          entry.season <= season &&
+          !(entry.season === season && entry.source === "published_round")
+      )
+    ),
+  };
+}
+
+export type WhsPreviewPlayer = {
+  memberId: string;
+  memberName: string;
+  currentHandicap: number | null;
+  newHandicap: number;
+  /** Null for a player still on probation (stroke cards). */
+  seed: { handicap: number; date: Date; source: "admin" | "probation" | "fallback" } | null;
+  usableRounds: number;
+  skippedRounds: Array<{ label: string; reason: string }>;
+};
+
 export const previewSeasonHandicapRebuild = async (
   groupId: string,
   season: number
@@ -2464,15 +2803,20 @@ export const previewSeasonHandicapRebuild = async (
     settings: group?.settings,
   });
   const membersById = new Map(groupMembers.map((member) => [member.id, member]));
-  const seasonHistory = historySnap.docs
-    .map(mapHandicapHistory)
-    .filter((entry) => entry.season === season);
+  const allHistory = historySnap.docs.map(mapHandicapHistory);
+  const seasonHistory = allHistory.filter((entry) => entry.season === season);
+  const groupSettings = normaliseGroupSettings(group?.settings);
+  const whs =
+    groupSettings.handicapMode === "ga_whs"
+      ? await loadWhsRebuildInputs({ groupId, season, allHistory })
+      : undefined;
   const rebuilt = rebuildSeasonHandicapHistory({
     standings,
     membersById,
     seasonHistory,
-    handicapRoundsWindow: normaliseGroupSettings(group?.settings).handicapRoundsWindow,
-    handicapBestX: normaliseGroupSettings(group?.settings).handicapBestX,
+    handicapRoundsWindow: groupSettings.handicapRoundsWindow,
+    handicapBestX: groupSettings.handicapBestX,
+    whs,
   });
   const syncMemberSnapshot = shouldSyncMemberSeasonSnapshot(group, season);
 
@@ -2493,13 +2837,39 @@ export const previewSeasonHandicapRebuild = async (
     }
   });
 
+  const whsPlayers: WhsPreviewPlayer[] = whs
+    ? standings
+        .map((standing) => {
+          const rebuiltEntry = rebuilt.get(standing.memberId);
+          const calculation = rebuiltEntry?.whs?.calculation;
+          return {
+            memberId: standing.memberId,
+            memberName: standing.memberName,
+            currentHandicap: membersById.get(standing.memberId)?.currentHandicap ?? null,
+            newHandicap: rebuiltEntry?.currentHandicap ?? 0,
+            seed:
+              calculation && rebuiltEntry?.whs
+                ? { ...calculation.seed, source: rebuiltEntry.whs.seedSource }
+                : null,
+            usableRounds: calculation?.scored.length ?? 0,
+            skippedRounds: (calculation?.skipped ?? []).map((round) => ({
+              label: round.label ?? round.roundId,
+              reason: round.reason,
+            })),
+          };
+        })
+        .sort((a, b) => a.memberName.localeCompare(b.memberName))
+    : [];
+
   return {
     season,
     standings: standings.length,
     membersChanged,
     historyRows,
     existingHistoryRows: seasonHistory.filter((entry) => entry.source === "published_round").length,
-    handicapWindow: normaliseGroupSettings(group?.settings).handicapRoundsWindow,
+    handicapWindow: groupSettings.handicapRoundsWindow,
+    handicapMode: groupSettings.handicapMode,
+    whsPlayers,
   };
 };
 
@@ -2536,15 +2906,20 @@ export const rebuildSeasonHandicaps = async ({
     settings: group?.settings,
   });
   const membersById = new Map(groupMembers.map((member) => [member.id, member]));
-  const seasonHistory = historySnap.docs
-    .map(mapHandicapHistory)
-    .filter((entry) => entry.season === season);
+  const allHistory = historySnap.docs.map(mapHandicapHistory);
+  const seasonHistory = allHistory.filter((entry) => entry.season === season);
+  const groupSettings = normaliseGroupSettings(group?.settings);
+  const whs =
+    groupSettings.handicapMode === "ga_whs"
+      ? await loadWhsRebuildInputs({ groupId, season, allHistory })
+      : undefined;
   const rebuilt = rebuildSeasonHandicapHistory({
     standings,
     membersById,
     seasonHistory,
-    handicapRoundsWindow: normaliseGroupSettings(group?.settings).handicapRoundsWindow,
-    handicapBestX: normaliseGroupSettings(group?.settings).handicapBestX,
+    handicapRoundsWindow: groupSettings.handicapRoundsWindow,
+    handicapBestX: groupSettings.handicapBestX,
+    whs,
   });
   const syncMemberSnapshot = shouldSyncMemberSeasonSnapshot(group, season);
   const writer = createBatchedWriter();
@@ -2559,6 +2934,11 @@ export const rebuildSeasonHandicaps = async ({
 
   for (const standing of standings) {
     const member = membersById.get(standing.memberId);
+    const safeDisplayName = resolveMemberSnapshotName({
+      standingName: standing.memberName,
+      memberName: member?.displayName,
+      memberId: standing.memberId,
+    });
     const averageStableford = getAverageStableford(standing.roundResults);
     const { bestStableford, bestRoundId } = getBestStableford(standing.roundResults);
     const rebuiltEntry = rebuilt.get(standing.memberId);
@@ -2580,7 +2960,7 @@ export const rebuildSeasonHandicaps = async ({
           {
             userId: standing.memberId,
             groupId,
-            displayName: standing.memberName,
+            ...(safeDisplayName ? { displayName: safeDisplayName } : {}),
             avatarUrl: member?.avatarUrl ?? null,
             currentHandicap:
               rebuiltEntry?.currentHandicap ?? member?.currentHandicap ?? 0,
@@ -2696,6 +3076,75 @@ export const getFeedPosts = async (
     .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
     .slice(0, limitCount);
 };
+
+// ─── Round Result companion posts ───────────────────────────────────────────
+//
+// A Round Result card is drawn from the `results` doc. Reactions and replies
+// on it hang off a normal post doc with a fixed id, created lazily on the
+// first reaction/reply, so rounds with no banter never write anything.
+
+export const roundResultPostId = (roundId: string) => `result_${roundId}`;
+
+const roundResultPostFields = (groupId: string, roundId: string | null) => ({
+  groupId,
+  authorId: "system",
+  authorName: "FourPlay",
+  authorAvatarUrl: null,
+  type: "round_result" as const,
+  content: "",
+  roundId,
+  pinned: false,
+  photoUrls: [],
+  photoPaths: [],
+  reactionCounts: {},
+  commentCount: 0,
+  createdAt: serverTimestamp(),
+  updatedAt: serverTimestamp(),
+});
+
+/** Nobody "owns" a Round Result post, so it never notifies an author. */
+const shouldNotifyPostAuthor = (post: Post, actorId: string) =>
+  post.type !== "round_result" && !!post.authorId && post.authorId !== actorId;
+
+/** In-memory stand-in used until the companion post doc exists. */
+export const makeVirtualRoundResultPost = (groupId: string, roundId: string): Post => ({
+  id: roundResultPostId(roundId),
+  groupId,
+  authorId: "system",
+  authorName: "FourPlay",
+  authorAvatarUrl: null,
+  type: "round_result",
+  content: "",
+  roundId,
+  pinned: false,
+  photoUrls: [],
+  photoPaths: [],
+  reactionCounts: {},
+  commentCount: 0,
+  createdAt: new Date(0),
+  updatedAt: new Date(0),
+});
+
+export const subscribeRoundResultPosts = (
+  groupId: string,
+  onChange: (postsByRoundId: Record<string, Post>) => void,
+  onError?: (error: Error) => void
+) =>
+  onSnapshot(
+    query(
+      collection(db, "posts"),
+      where("groupId", "==", groupId),
+      where("type", "==", "round_result")
+    ),
+    (snap) => {
+      const result: Record<string, Post> = {};
+      snap.docs.map(mapPost).forEach((p) => {
+        if (p.roundId) result[p.roundId] = p;
+      });
+      onChange(result);
+    },
+    onError
+  );
 
 export const subscribeFeedPosts = (
   groupId: string,
@@ -3103,18 +3552,18 @@ export const createPostComment = async ({
 
   const postRef = doc(db, "posts", post.id);
   const commentRef = doc(collection(db, "posts", post.id, "comments"));
-  const notificationRef =
-    post.authorId !== author.uid
-      ? doc(db, "notifications", `${post.id}_comment_${commentRef.id}`)
-      : null;
+  const notifyAuthor = shouldNotifyPostAuthor(post, author.uid);
+  const notificationRef = notifyAuthor
+    ? doc(db, "notifications", `${post.id}_comment_${commentRef.id}`)
+    : null;
 
   await runTransaction(db, async (transaction) => {
     const postSnap = await transaction.get(postRef);
-    if (!postSnap.exists()) {
+    if (!postSnap.exists() && post.type !== "round_result") {
       throw new Error("Post not found.");
     }
 
-    const currentPost = mapPost(postSnap);
+    const currentPost = postSnap.exists() ? mapPost(postSnap) : post;
     transaction.set(commentRef, {
       postId: post.id,
       groupId: post.groupId,
@@ -3125,10 +3574,18 @@ export const createPostComment = async ({
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
-    transaction.update(postRef, {
-      commentCount: currentPost.commentCount + 1,
-      updatedAt: serverTimestamp(),
-    });
+    if (postSnap.exists()) {
+      transaction.update(postRef, {
+        commentCount: currentPost.commentCount + 1,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      // First interaction on a Round Result card — create its companion post.
+      transaction.set(postRef, {
+        ...roundResultPostFields(post.groupId, post.roundId),
+        commentCount: 1,
+      });
+    }
 
     if (notificationRef) {
       transaction.set(notificationRef, {
@@ -3146,7 +3603,7 @@ export const createPostComment = async ({
     }
   });
 
-  if (post.authorId !== author.uid) {
+  if (notifyAuthor) {
     await maybeSendPushNotification({
       recipientUserIds: [post.authorId],
       title: "New reply on your post",
@@ -3200,6 +3657,8 @@ function getReactionSummary(reactionType: PostReactionType) {
       return "😂 reacted";
     case "fire":
       return "🔥 reacted";
+    case "golf":
+      return "⛳ reacted";
     case "dislike":
       return "👎 disliked";
     default:
@@ -3258,10 +3717,8 @@ export const setPostReaction = async ({
 }) => {
   const postRef = doc(db, "posts", post.id);
   const reactionRef = doc(db, "posts", post.id, "reactions", user.uid);
-  const notificationRef =
-    reactionType && post.authorId !== user.uid
-      ? doc(collection(db, "notifications"))
-      : null;
+  const notifyAuthor = !!reactionType && shouldNotifyPostAuthor(post, user.uid);
+  const notificationRef = notifyAuthor ? doc(collection(db, "notifications")) : null;
 
   await runTransaction(db, async (transaction) => {
     const [postSnap, reactionSnap] = await Promise.all([
@@ -3269,11 +3726,11 @@ export const setPostReaction = async ({
       transaction.get(reactionRef),
     ]);
 
-    if (!postSnap.exists()) {
+    if (!postSnap.exists() && post.type !== "round_result") {
       throw new Error("Post not found.");
     }
 
-    const currentPost = mapPost(postSnap);
+    const currentPost = postSnap.exists() ? mapPost(postSnap) : post;
     const currentCounts = { ...(currentPost.reactionCounts ?? {}) };
     const previousReaction = reactionSnap.exists()
       ? mapPostReaction(reactionSnap).reactionType
@@ -3323,13 +3780,21 @@ export const setPostReaction = async ({
       transaction.delete(reactionRef);
     }
 
-    transaction.update(postRef, {
-      reactionCounts: currentCounts,
-      updatedAt: serverTimestamp(),
-    });
+    if (postSnap.exists()) {
+      transaction.update(postRef, {
+        reactionCounts: currentCounts,
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      // First interaction on a Round Result card — create its companion post.
+      transaction.set(postRef, {
+        ...roundResultPostFields(post.groupId, post.roundId),
+        reactionCounts: currentCounts,
+      });
+    }
   });
 
-  if (reactionType && post.authorId !== user.uid) {
+  if (notifyAuthor) {
     await maybeSendPushNotification({
       recipientUserIds: [post.authorId],
       title: "New reaction on your post",
@@ -3402,57 +3867,461 @@ export const markAllNotificationsRead = async (notificationIds: string[]) => {
   });
   await batch.commit();
 };
+// ─── Round reconciliation writes ────────────────────────────────────────────
 
-// ─── Course Corrections ───────────────────────────────────────────────────────
+/**
+ * Apply a recomputed round: corrected playing handicap on each card, and the
+ * strokes, net and points that follow from it on every hole.
+ *
+ * Gross scores are deliberately not in the payload — this rewrites what was
+ * *derived* from a wrong handicap, never what a player actually hit.
+ */
+export const applyRoundReconciliation = async ({
+  cards,
+  adminUid,
+}: {
+  cards: Array<{
+    scorecardId: string;
+    handicapAtTime: number;
+    totalGross: number | null;
+    totalStableford: number | null;
+    holes: Array<{
+      holeNumber: number;
+      strokesReceived: number;
+      netScore: number | null;
+      stablefordPoints: number | null;
+    }>;
+  }>;
+  adminUid: string;
+}): Promise<{ cardsWritten: number; holesWritten: number }> => {
+  const writer = createBatchedWriter();
+  let holesWritten = 0;
 
-const mapCourseCorrection = (
+  for (const card of cards) {
+    await writer.queue((batch) =>
+      batch.update(doc(db, "scorecards", card.scorecardId), {
+        handicapAtTime: card.handicapAtTime,
+        totalGross: card.totalGross,
+        totalStableford: card.totalStableford,
+        adminEdited: true,
+        adminEditedBy: adminUid,
+        adminEditedAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      })
+    );
+
+    for (const hole of card.holes) {
+      await writer.queue((batch) =>
+        batch.set(
+          doc(
+            db,
+            "scorecards",
+            card.scorecardId,
+            "holeScores",
+            String(hole.holeNumber)
+          ),
+          {
+            strokesReceived: hole.strokesReceived,
+            netScore: hole.netScore,
+            stablefordPoints: hole.stablefordPoints,
+            savedAt: serverTimestamp(),
+          },
+          { merge: true }
+        )
+      );
+      holesWritten += 1;
+    }
+  }
+
+  await writer.commit();
+  return { cardsWritten: cards.length, holesWritten };
+};
+
+// ─── Destructive-action counts (Brief 3 §3) ─────────────────────────────────
+//
+// "Clear feed" and "Factory reset" are irreversible. A confirmation that says
+// what will be destroyed, in records, is the difference between a considered
+// decision and a guess.
+
+export interface GroupContentCounts {
+  posts: number;
+  photos: number;
+  notifications: number;
+  rounds: number;
+  results: number;
+  scorecards: number;
+  members: number;
+  invites: number;
+}
+
+export const getGroupContentCounts = async (
+  groupId: string
+): Promise<GroupContentCounts> => {
+  const byGroup = (name: string) =>
+    getDocs(query(collection(db, name), where("groupId", "==", groupId)));
+
+  const [
+    posts,
+    photos,
+    notifications,
+    rounds,
+    results,
+    scorecards,
+    members,
+    invites,
+  ] = await Promise.all([
+    byGroup("posts"),
+    byGroup("photos"),
+    byGroup("notifications"),
+    byGroup("rounds"),
+    byGroup("results"),
+    byGroup("scorecards"),
+    byGroup("members"),
+    byGroup("memberInvites"),
+  ]);
+
+  return {
+    posts: posts.size,
+    photos: photos.size,
+    notifications: notifications.size,
+    rounds: rounds.size,
+    results: results.size,
+    scorecards: scorecards.size,
+    members: members.size,
+    invites: invites.size,
+  };
+};
+
+// ─── Course catalogue (Brief 1) ──────────────────────────────────────────────
+//
+// `groups/{groupId}/courses/{courseId}` and its `tees` subcollection. Each
+// group authors and owns its own courses. This replaces both the GolfCourseAPI
+// integration and the per-tee "course corrections" that patched it.
+
+const mapCourse = (
   d: QueryDocumentSnapshot<DocumentData> | DocumentSnapshot<DocumentData>
-): CourseCorrection => {
+): Course => {
   const data = d.data() ?? {};
   return {
     id: d.id,
-    ...data,
-    savedAt: toDate(data.savedAt),
-  } as CourseCorrection;
+    groupId: data.groupId ?? "",
+    name: data.name ?? "",
+    location: data.location ?? null,
+    holeCount: typeof data.holeCount === "number" ? data.holeCount : 18,
+    archived: data.archived === true,
+    createdAt: toDate(data.createdAt),
+    updatedAt: toDate(data.updatedAt),
+  };
 };
 
-export const saveCourseCorrection = async (
-  groupId: string,
-  correction: Omit<CourseCorrection, "id" | "savedAt">
-): Promise<void> => {
-  await setDoc(
-    doc(db, "groups", groupId, "courseCorrections", correction.teeSetId),
-    { ...correction, savedAt: serverTimestamp() }
-  );
+const mapCourseTee = (
+  d: QueryDocumentSnapshot<DocumentData> | DocumentSnapshot<DocumentData>,
+  courseId: string
+): CourseTee => {
+  const data = d.data() ?? {};
+  const holes: TeeHole[] = Array.isArray(data.holes)
+    ? data.holes.map((hole: Partial<TeeHole>, position: number) => ({
+        hole: typeof hole?.hole === "number" ? hole.hole : position + 1,
+        par: typeof hole?.par === "number" ? hole.par : 0,
+        index: typeof hole?.index === "number" ? hole.index : 0,
+        metres: typeof hole?.metres === "number" ? hole.metres : 0,
+      }))
+    : [];
+
+  return {
+    id: d.id,
+    courseId,
+    name: data.name ?? "",
+    gender: data.gender ?? "men",
+    courseRating:
+      typeof data.courseRating === "number" ? data.courseRating : null,
+    slope: typeof data.slope === "number" ? data.slope : null,
+    par:
+      typeof data.par === "number"
+        ? data.par
+        : holes.reduce((total, hole) => total + hole.par, 0),
+    holes: holes.slice().sort((a, b) => a.hole - b.hole),
+    updatedAt: toDate(data.updatedAt),
+  };
 };
 
-export const getCourseCorrection = async (
+const coursesRef = (groupId: string) =>
+  collection(db, "groups", groupId, "courses");
+
+const courseRef = (groupId: string, courseId: string) =>
+  doc(db, "groups", groupId, "courses", courseId);
+
+const teesRef = (groupId: string, courseId: string) =>
+  collection(db, "groups", groupId, "courses", courseId, "tees");
+
+const teeRef = (groupId: string, courseId: string, teeId: string) =>
+  doc(db, "groups", groupId, "courses", courseId, "tees", teeId);
+
+const byCourseName = (a: Course, b: Course) => a.name.localeCompare(b.name);
+const byTeeName = (a: CourseTee, b: CourseTee) => a.name.localeCompare(b.name);
+
+export const getCourses = async (
   groupId: string,
-  teeSetId: string
-): Promise<CourseCorrection | null> => {
-  const snap = await getDoc(
-    doc(db, "groups", groupId, "courseCorrections", teeSetId)
+  { includeArchived = false }: { includeArchived?: boolean } = {}
+): Promise<Course[]> => {
+  const snap = await getDocs(coursesRef(groupId));
+  return snap.docs
+    .map(mapCourse)
+    .filter((course) => includeArchived || !course.archived)
+    .sort(byCourseName);
+};
+
+export const subscribeCourses = (
+  groupId: string,
+  onChange: (courses: Course[]) => void,
+  onError?: (error: Error) => void
+) =>
+  onSnapshot(
+    coursesRef(groupId),
+    (snap) => onChange(snap.docs.map(mapCourse).sort(byCourseName)),
+    onError
   );
+
+export const getCourse = async (
+  groupId: string,
+  courseId: string
+): Promise<Course | null> => {
+  const snap = await getDoc(courseRef(groupId, courseId));
   if (!snap.exists()) return null;
-  return mapCourseCorrection(snap);
+  return mapCourse(snap);
 };
 
-export const getCourseCorrectionsForGroup = async (
+export const createCourse = async (
+  groupId: string,
+  data: Pick<Course, "name" | "location" | "holeCount">
+): Promise<string> => {
+  const ref = await addDoc(coursesRef(groupId), {
+    groupId,
+    name: data.name,
+    location: data.location,
+    holeCount: data.holeCount,
+    archived: false,
+    createdAt: serverTimestamp(),
+    updatedAt: serverTimestamp(),
+  });
+  return ref.id;
+};
+
+export const updateCourse = async (
+  groupId: string,
+  courseId: string,
+  data: Partial<Pick<Course, "name" | "location" | "holeCount" | "archived">>
+): Promise<void> => {
+  await updateDoc(courseRef(groupId, courseId), {
+    ...data,
+    updatedAt: serverTimestamp(),
+  });
+};
+
+/**
+ * R6 — deleting a course is archiving it. Rounds keep their snapshots and
+ * continue to render correctly; the course just leaves the pickers.
+ */
+export const setCourseArchived = async (
+  groupId: string,
+  courseId: string,
+  archived: boolean
+): Promise<void> => updateCourse(groupId, courseId, { archived });
+
+export const getCourseTees = async (
+  groupId: string,
+  courseId: string
+): Promise<CourseTee[]> => {
+  const snap = await getDocs(teesRef(groupId, courseId));
+  return snap.docs.map((d) => mapCourseTee(d, courseId)).sort(byTeeName);
+};
+
+export const subscribeCourseTees = (
+  groupId: string,
+  courseId: string,
+  onChange: (tees: CourseTee[]) => void,
+  onError?: (error: Error) => void
+) =>
+  onSnapshot(
+    teesRef(groupId, courseId),
+    (snap) =>
+      onChange(snap.docs.map((d) => mapCourseTee(d, courseId)).sort(byTeeName)),
+    onError
+  );
+
+export const getCourseTee = async (
+  groupId: string,
+  courseId: string,
+  teeId: string
+): Promise<CourseTee | null> => {
+  const snap = await getDoc(teeRef(groupId, courseId, teeId));
+  if (!snap.exists()) return null;
+  return mapCourseTee(snap, courseId);
+};
+
+export type CourseTeeInput = Pick<
+  CourseTee,
+  "name" | "gender" | "courseRating" | "slope" | "holes"
+>;
+
+const teeWritePayload = (data: CourseTeeInput) => ({
+  name: data.name,
+  gender: data.gender,
+  courseRating: data.courseRating,
+  slope: data.slope,
+  // Denormalised for list display — always the sum, never authored directly.
+  par: data.holes.reduce((total, hole) => total + hole.par, 0),
+  holes: data.holes.map((hole) => ({
+    hole: hole.hole,
+    par: hole.par,
+    index: hole.index,
+    metres: hole.metres,
+  })),
+  updatedAt: serverTimestamp(),
+});
+
+export const createCourseTee = async (
+  groupId: string,
+  courseId: string,
+  data: CourseTeeInput
+): Promise<string> => {
+  const ref = await addDoc(teesRef(groupId, courseId), teeWritePayload(data));
+  return ref.id;
+};
+
+export const updateCourseTee = async (
+  groupId: string,
+  courseId: string,
+  teeId: string,
+  data: CourseTeeInput
+): Promise<void> => {
+  await setDoc(teeRef(groupId, courseId, teeId), teeWritePayload(data));
+};
+
+export const deleteCourseTee = async (
+  groupId: string,
+  courseId: string,
+  teeId: string
+): Promise<void> => {
+  await deleteDoc(teeRef(groupId, courseId, teeId));
+};
+
+/** Everything needed to build a round's snapshot, in one read. */
+export const getCourseWithTees = async (
+  groupId: string,
+  courseId: string
+): Promise<{ course: Course; tees: CourseTee[] } | null> => {
+  const [course, tees] = await Promise.all([
+    getCourse(groupId, courseId),
+    getCourseTees(groupId, courseId),
+  ]);
+  if (!course) return null;
+  return { course, tees };
+};
+
+// ─── Migration support (Brief 1 §6) ─────────────────────────────────────────
+//
+// Read paths the two-pass migration needs and nothing else does. The legacy
+// `courseCorrections` reader lives here rather than in the main API surface
+// because migration is the only thing that should still know that collection
+// existed.
+
+/** Every round for a group — the normal reader caps at 20 for the list view. */
+export const getAllRoundsForGroup = async (
   groupId: string
-): Promise<CourseCorrection[]> => {
+): Promise<Round[]> => {
+  const snap = await getDocs(
+    query(collection(db, "rounds"), where("groupId", "==", groupId))
+  );
+  return snap.docs
+    .map(mapRound)
+    .sort((a, b) => a.date.getTime() - b.date.getTime());
+};
+
+export const getLegacyCourseCorrections = async (
+  groupId: string
+): Promise<LegacyCorrection[]> => {
   const snap = await getDocs(
     collection(db, "groups", groupId, "courseCorrections")
   );
-  return snap.docs
-    .map(mapCourseCorrection)
-    .sort((a, b) => b.savedAt.getTime() - a.savedAt.getTime());
+  return snap.docs.map((d) => {
+    const data = d.data() ?? {};
+    return {
+      teeSetId: data.teeSetId ?? d.id,
+      courseName: data.courseName ?? "",
+      teeSetName: data.teeSetName ?? "",
+      correctedCourseRating:
+        typeof data.correctedCourseRating === "number"
+          ? data.correctedCourseRating
+          : null,
+      correctedSlopeRating:
+        typeof data.correctedSlopeRating === "number"
+          ? data.correctedSlopeRating
+          : null,
+      holeCorrections: Array.isArray(data.holeCorrections)
+        ? data.holeCorrections
+        : [],
+    };
+  });
 };
 
-export const deleteCourseCorrection = async (
+/**
+ * §6 rollback — copy every round into `rounds_backup_20260920` before Pass 2
+ * writes a single snapshot. Kept until Paul confirms the ladder and handicaps
+ * look right.
+ */
+export const backupRounds = async (
   groupId: string,
-  teeSetId: string
+  backupCollection: string
+): Promise<number> => {
+  const snap = await getDocs(
+    query(collection(db, "rounds"), where("groupId", "==", groupId))
+  );
+  const writer = createBatchedWriter();
+
+  for (const roundDoc of snap.docs) {
+    await writer.queue((batch) =>
+      batch.set(doc(db, backupCollection, roundDoc.id), {
+        ...roundDoc.data(),
+        backedUpAt: serverTimestamp(),
+      })
+    );
+  }
+
+  await writer.commit();
+  return snap.size;
+};
+
+export const countBackedUpRounds = async (
+  backupCollection: string
+): Promise<number> => {
+  const snap = await getDocs(collection(db, backupCollection));
+  return snap.size;
+};
+
+/** Pass 2b — freeze a snapshot, and the legacy fields derived from it, onto a round. */
+export const writeRoundCourseSnapshot = async (
+  roundId: string,
+  snapshot: CourseSnapshot,
+  defaultTeeId: string
 ): Promise<void> => {
-  await deleteDoc(doc(db, "groups", groupId, "courseCorrections", teeSetId));
+  await updateDoc(doc(db, "rounds", roundId), {
+    courseId: snapshot.courseId,
+    courseName: snapshot.courseName,
+    courseSnapshot: snapshot,
+    ...legacyRoundFieldsFromSnapshot(snapshot, defaultTeeId),
+    updatedAt: serverTimestamp(),
+  });
+};
+
+/** R3 — the gate on "Refresh course data" needs to know if play has started. */
+export const countScorecardsForRound = async (
+  roundId: string
+): Promise<number> => {
+  const snap = await getDocs(
+    query(collection(db, "scorecards"), where("roundId", "==", roundId))
+  );
+  return snap.size;
 };
 
 // ─── Placeholder Members ──────────────────────────────────────────────────────

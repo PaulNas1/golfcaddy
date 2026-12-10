@@ -1,3 +1,4 @@
+import { snapshotToTeeSets } from "./courseSnapshot.ts";
 import type {
   AppUser,
   CourseHole,
@@ -8,26 +9,10 @@ import type {
   SpecialHoles,
 } from "@/types";
 
-export type SeededCourse = {
-  id: string;
-  apiId?: number;
-  catalogueSource?: "golfcourseapi";
-  name: string;
-  location: string;
-  aliases: string[];
-  teeSets: CourseTeeSet[];
-};
-
-const DEFAULT_NTP_HOLES = [3, 6, 12, 16];
-
 function holeType(par: number): HoleType {
   if (par === 3) return "par3";
   if (par === 5) return "par5";
   return "par4";
-}
-
-export function getCourseSearchLabel(course: SeededCourse) {
-  return `${course.name} - ${course.location}`;
 }
 
 export function getParThreeHoles(teeSet: CourseTeeSet) {
@@ -49,11 +34,18 @@ export function getHoleOptionLabel(
     .join(" - ");
 }
 
-export function getDriveHoleOptions(holes: CourseHole[]) {
-  return holes.filter((hole) => hole.par >= 4);
-}
-
+/**
+ * R1 — the tee sets a round scores off.
+ *
+ * The frozen `courseSnapshot` wins over everything. The legacy fields below
+ * are the fallback for rounds created before Brief 1 and not yet backfilled;
+ * nothing here ever reads the live `courses` catalogue.
+ */
 export function getRoundTeeSets(round: Round): CourseTeeSet[] {
+  if (round.courseSnapshot && round.courseSnapshot.tees.length > 0) {
+    return snapshotToTeeSets(round.courseSnapshot);
+  }
+
   if (round.availableTeeSets && round.availableTeeSets.length > 0) {
     return round.availableTeeSets;
   }
@@ -144,16 +136,48 @@ export function getRoundDefaultTeeSet(round: Round) {
   );
 }
 
-export function getPlayerTeeSet(round: Round, playerId?: string | null) {
+/** The bits of a player that decide which tee they play from. */
+export type TeePlayer = Pick<AppUser, "gender" | "usesSeniorTees" | "usesProBackTees">;
+
+/**
+ * The ladies' tee a woman plays from when the admin hasn't assigned one.
+ * Only picks when it's unambiguous: the default tee is already a women's tee,
+ * or the course has exactly one women's tee. Otherwise null (admin decides).
+ */
+function getAutoWomensTeeSet(round: Round): CourseTeeSet | null {
+  const defaultTee = getRoundDefaultTeeSet(round);
+  if (defaultTee?.gender === "women") return defaultTee;
+  const womens = getRoundTeeSets(round).filter((teeSet) => teeSet.gender === "women");
+  return womens.length === 1 ? womens[0] : null;
+}
+
+/**
+ * The tee a player actually plays from — ONE rule for the round page, the
+ * course card, the playing handicap and the scorecard, so they never disagree:
+ *   1. the admin's assignment for this player, if any
+ *   2. women → the ladies' tee (when unambiguous)
+ *   3. the round's default tee
+ * Senior / pro-back tees aren't labelled in course data, so those players
+ * stay on the default until an admin assigns them (see getViewerHoles note).
+ */
+export function getPlayerTeeSet(
+  round: Round,
+  playerId?: string | null,
+  player?: TeePlayer | null
+) {
   const teeSets = getRoundTeeSets(round);
   const assignedTeeSetId = playerId
     ? round.playerTeeAssignments?.[playerId]
     : null;
+  const assigned = teeSets.find((teeSet) => teeSet.id === assignedTeeSetId);
+  if (assigned) return assigned;
 
-  return (
-    teeSets.find((teeSet) => teeSet.id === assignedTeeSetId) ??
-    getRoundDefaultTeeSet(round)
-  );
+  if (player?.gender === "female") {
+    const womens = getAutoWomensTeeSet(round);
+    if (womens) return womens;
+  }
+
+  return getRoundDefaultTeeSet(round);
 }
 
 export function applyHoleOverrides(
@@ -182,9 +206,10 @@ export function applyHoleOverrides(
 
 export function getEffectiveCourseHoles(
   round: Round,
-  playerId?: string | null
+  playerId?: string | null,
+  player?: TeePlayer | null
 ) {
-  const playerTeeSet = getPlayerTeeSet(round, playerId);
+  const playerTeeSet = getPlayerTeeSet(round, playerId, player);
   const baseHoles =
     playerTeeSet?.holes && playerTeeSet.holes.length === 18
       ? playerTeeSet.holes
@@ -195,12 +220,22 @@ export function getEffectiveCourseHoles(
   return applyHoleOverrides(baseHoles, round.holeOverrides);
 }
 
+/**
+ * The round's default-tee holes, snapshot-first.
+ *
+ * One source of truth for the course card and for NTP derivation, so the two
+ * can never disagree the way availableTeeSets and courseHoles once could.
+ */
+export function getRoundDefaultHoles(round: Round): CourseHole[] {
+  const defaultTee = getRoundDefaultTeeSet(round);
+  if (defaultTee && defaultTee.holes.length > 0) return defaultTee.holes;
+  return round.courseHoles.length > 0 ? round.courseHoles : [];
+}
+
 export function getEffectiveSpecialHoles(round: Round): SpecialHoles {
-  // Use round.courseHoles as the single source of truth for NTP — same data
-  // the course card shows via getViewerHoles. Tee-set-picking logic in
-  // getEffectiveCourseHoles can diverge when availableTeeSets has stale data.
-  const baseHoles =
-    round.courseHoles.length === 18 ? round.courseHoles : getFallbackCourseHoles();
+  // One source of truth for NTP — the same holes the course card shows.
+  const resolved = getRoundDefaultHoles(round);
+  const baseHoles = resolved.length > 0 ? resolved : getFallbackCourseHoles();
   const holes = applyHoleOverrides(baseHoles, round.holeOverrides);
   return {
     ...round.specialHoles,
@@ -208,32 +243,27 @@ export function getEffectiveSpecialHoles(round: Round): SpecialHoles {
   };
 }
 
-function arraysEqual(a: number[], b: number[]) {
-  return a.length === b.length && a.every((value, index) => value === b[index]);
-}
-
+/**
+ * Every par 3 is a nearest-the-pin hole, always. NTP is therefore derived
+ * from the card, never chosen and never stored as a decision — only LD, T2
+ * and T3 vary from round to round.
+ *
+ * When the round's holes are unknown (a pre-Brief-1 import that carries no
+ * card), the stored value is kept rather than blanked: an import may have
+ * brought real NTP holes across from a spreadsheet. Nothing is invented.
+ */
 function normalizeSpecialHoles(
   specialHoles: SpecialHoles | undefined,
   courseHoles: CourseHole[]
 ): SpecialHoles {
-  const existing = specialHoles ?? {
-    ntp: DEFAULT_NTP_HOLES,
-    ld: null,
-    t2: null,
-    t3: null,
-  };
-  const existingNtp = existing.ntp ?? [];
-  const parThreeHoles =
-    courseHoles.length === 18
-      ? courseHoles.filter((hole) => hole.par === 3).map((hole) => hole.number)
-      : [];
-  const shouldUseCourseNtp =
-    parThreeHoles.length > 0 &&
-    (existingNtp.length === 0 || arraysEqual(existingNtp, DEFAULT_NTP_HOLES));
+  const existing = specialHoles ?? { ntp: [], ld: null, t2: null, t3: null };
+  const parThreeHoles = courseHoles
+    .filter((hole) => hole.par === 3)
+    .map((hole) => hole.number);
 
   return {
     ...existing,
-    ntp: shouldUseCourseNtp ? parThreeHoles : existingNtp,
+    ntp: courseHoles.length > 0 ? parThreeHoles : existing.ntp ?? [],
   };
 }
 
@@ -270,39 +300,39 @@ export function withSeededCourseData(round: Round): Round {
 export function getViewerHoles(
   round: Round,
   viewer: AppUser | null
-): { holes: CourseHole[]; note: string | null } {
-  const assignedTeeSetId =
-    viewer?.uid ? (round.playerTeeAssignments ?? {})[viewer.uid] : null;
+): { holes: CourseHole[]; note: string | null; teeSet: CourseTeeSet | null } {
+  const teeSet = getPlayerTeeSet(round, viewer?.uid ?? null, viewer);
+  const holes =
+    teeSet && teeSet.holes.length > 0 ? teeSet.holes : getRoundDefaultHoles(round);
+  if (!holes.length) return { holes: [], note: null, teeSet: null };
 
-  if (assignedTeeSetId) {
-    const assigned = (round.availableTeeSets ?? []).find(
-      (ts) => ts.id === assignedTeeSetId
-    );
-    if (assigned && assigned.holes.length === 18) {
-      return { holes: assigned.holes, note: null };
-    }
-  }
-
-  // Fall back to round default holes
-  const holes = round.courseHoles.length === 18 ? round.courseHoles : [];
-  if (!holes.length) return { holes: [], note: null };
-
-  // If this user typically plays a different tee set (female / senior / pro)
-  // but hasn't been assigned one yet, show a note.
+  // Still on the default tee but might not belong there (a woman on a course
+  // with no clear ladies' tee, or a senior / pro-back player): say so.
+  const assigned = Boolean(viewer?.uid && round.playerTeeAssignments?.[viewer.uid]);
+  const onDefault = teeSet?.id === getRoundDefaultTeeSet(round)?.id;
   const mightDiffer =
-    viewer &&
-    !assignedTeeSetId &&
-    (viewer.gender === "female" ||
+    viewer != null &&
+    !assigned &&
+    onDefault &&
+    ((viewer.gender === "female" && teeSet?.gender !== "women") ||
       viewer.usesSeniorTees === true ||
       viewer.usesProBackTees === true);
 
   const note = mightDiffer
-    ? "Showing default tee set · your tee assignment may be updated once you RSVP and admin confirms."
+    ? "Showing the default tee · admin will confirm your tee before the round."
     : null;
 
-  return { holes, note };
+  return { holes, note, teeSet: teeSet ?? null };
 }
 
+/**
+ * LAST RESORT ONLY — fabricates a card with stroke index === hole number.
+ *
+ * This is the "SI 1, 2, 3 … 18" that Brief 1 exists to eliminate. It is
+ * reached only by a round carrying no snapshot and no hole data at all, i.e.
+ * a pre-Brief-1 round that has not been through the migration. Every round
+ * created from the course catalogue resolves real data long before this.
+ */
 export function getFallbackCourseHoles(): CourseHole[] {
   return Array.from({ length: 18 }, (_, index) => {
     const number = index + 1;
