@@ -17,8 +17,6 @@ export interface AppUser {
   mobileNumber?: string | null;
   dateOfBirth?: string | null;
   gender?: UserGender | null;
-  usesSeniorTees?: boolean;
-  usesProBackTees?: boolean;
   role: UserRole;
   status: UserStatus;
   groupId: string;

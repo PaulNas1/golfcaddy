@@ -1322,14 +1322,6 @@ function MemberDetailModal({
             label="Gender"
             value={formatGenderLabel(user.gender)}
           />
-          <MemberDetailFact
-            label="Senior tees"
-            value={user.usesSeniorTees ? "Yes" : "No"}
-          />
-          <MemberDetailFact
-            label="Pro/back tees"
-            value={user.usesProBackTees ? "Yes" : "No"}
-          />
           <MemberDetailFact label="Address" value={user.address || "Not set"} wide />
         </div>
       </div>

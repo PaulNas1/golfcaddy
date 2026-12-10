@@ -40,11 +40,7 @@ import type {
 // ─── Helper functions ─────────────────────────────────────────────────────────
 
 function needsTeeReview(member: AppUser): boolean {
-  return (
-    member.gender === "female" ||
-    member.usesSeniorTees === true ||
-    member.usesProBackTees === true
-  );
+  return member.gender === "female";
 }
 
 /** Prefer a men's tee as the round default, else the first tee on the course. */

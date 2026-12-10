@@ -18,7 +18,6 @@ const round = (extra: Partial<Round> = {}) =>
 
 const man = { uid: "m1", gender: "male" } as unknown as AppUser;
 const woman = { uid: "w1", gender: "female" } as unknown as AppUser;
-const senior = { uid: "s1", gender: "male", usesSeniorTees: true } as unknown as AppUser;
 
 test("men play the default tee", () => {
   assert.equal(getPlayerTeeSet(round(), man.uid, man)?.name, "White");
@@ -40,12 +39,6 @@ test("an admin assignment always wins", () => {
 test("two ladies' tees = ambiguous → default + 'admin will confirm' note", () => {
   const r = round({ availableTeeSets: [white, red, tee("blue", "Blue", "women", 73, 125)] });
   const v = getViewerHoles(r, woman);
-  assert.equal(v.teeSet?.name, "White");
-  assert.match(v.note ?? "", /admin will confirm/);
-});
-
-test("senior-tee players stay on default with the note (tees aren't labelled senior)", () => {
-  const v = getViewerHoles(round(), senior);
   assert.equal(v.teeSet?.name, "White");
   assert.match(v.note ?? "", /admin will confirm/);
 });

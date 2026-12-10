@@ -53,8 +53,6 @@ function SignUpForm() {
   const [mobileNumber, setMobileNumber] = useState(invitedMobile);
   const [dateOfBirth, setDateOfBirth] = useState("");
   const [gender, setGender] = useState<UserGender | "">("");
-  const [usesSeniorTees, setUsesSeniorTees] = useState(false);
-  const [usesProBackTees, setUsesProBackTees] = useState(false);
   const [error, setError] = useState("");
   const [inviteError, setInviteError] = useState("");
   const [checkingInvite, setCheckingInvite] = useState(Boolean(inviteId));
@@ -104,8 +102,6 @@ function SignUpForm() {
         mobileNumber: mobileNumber.trim() || null,
         dateOfBirth: dateOfBirth || null,
         gender: gender || null,
-        usesSeniorTees,
-        usesProBackTees,
       });
       router.replace("/pending");
     } catch (err: unknown) {
@@ -224,16 +220,6 @@ function SignUpForm() {
                     <option value="female">Female</option>
                   </select>
                 </div>
-                <label className="flex items-center justify-between gap-3 rounded-xl border border-mkt-border bg-mkt-card px-4 py-3">
-                  <span className="text-sm font-medium text-mkt-text">I usually play senior tees</span>
-                  <input type="checkbox" checked={usesSeniorTees} onChange={(e) => setUsesSeniorTees(e.target.checked)}
-                    className="h-5 w-5 rounded border-mkt-border text-mkt-primary" />
-                </label>
-                <label className="flex items-center justify-between gap-3 rounded-xl border border-mkt-border bg-mkt-card px-4 py-3">
-                  <span className="text-sm font-medium text-mkt-text">I usually play pro/back tees</span>
-                  <input type="checkbox" checked={usesProBackTees} onChange={(e) => setUsesProBackTees(e.target.checked)}
-                    className="h-5 w-5 rounded border-mkt-border text-mkt-primary" />
-                </label>
               </div>
             </div>
 

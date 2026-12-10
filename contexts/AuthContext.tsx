@@ -28,8 +28,6 @@ type SignUpOptions = {
   mobileNumber?: string | null;
   dateOfBirth?: string | null;
   gender?: UserGender | null;
-  usesSeniorTees?: boolean;
-  usesProBackTees?: boolean;
 };
 
 interface AuthContextType {
@@ -146,8 +144,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         mobileNumber: options?.mobileNumber ?? null,
         dateOfBirth: options?.dateOfBirth ?? null,
         gender: options?.gender ?? null,
-        usesSeniorTees: options?.usesSeniorTees ?? false,
-        usesProBackTees: options?.usesProBackTees ?? false,
         avatarUrl: null,
         avatarPath: null,
         fcmToken: null,

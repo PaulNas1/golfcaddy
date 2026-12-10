@@ -17,15 +17,15 @@ const round = (extra: Partial<Round> = {}) =>
     specialHoles: { ntp: [3, 7, 11, 16], ld: null, t2: null, t3: null }, ...extra,
   }) as unknown as Round;
 
-// 24 active: 11 going (2 seniors), 1 out, 12 no reply — Round 10's real counts.
+// 24 active: 11 going, 1 out, 12 no reply — Round 10's real counts.
 const members: AppUser[] = Array.from({ length: 24 }, (_, i) =>
-  ({ uid: `u${i}`, displayName: `Player${i} X`, gender: "male", usesSeniorTees: i === 1 || i === 2 }) as unknown as AppUser);
+  ({ uid: `u${i}`, displayName: `Player${i} X`, gender: "male" }) as unknown as AppUser);
 const rsvps = [
   ...members.slice(0, 11).map((m) => ({ memberId: m.uid, status: "accepted" })),
   { memberId: "u11", status: "declined" },
 ] as unknown as RoundRsvp[];
 
-test("Round 10 today: 1 of 5 ready, with the right actions", () => {
+test("Round 10 today: 2 of 5 ready, with the right actions", () => {
   const n = buildNextUp({ rounds: [round()], season: 2026, rsvps, activeMembers: members, now });
   assert.equal(n.mode, "prep");
   if (n.mode !== "prep") return;
@@ -38,8 +38,15 @@ test("Round 10 today: 1 of 5 ready, with the right actions", () => {
   assert.equal(by.groups.detail, "0 of 11 going players placed");
   assert.equal((by.groups.action as { href: string }).href, "/admin/rounds/r10#tee-times");
   assert.equal(by.prizeHoles.label, "LD · T2 · T3 not picked");
-  assert.equal(by.tees.label, "2 players need a tee");
-  assert.equal(n.doneCount, 1);
+  assert.equal(by.tees.label, "Everyone's on the right tee");
+  assert.equal(n.doneCount, 2);
+});
+
+test("women with no clear ladies' tee need one assigned", () => {
+  const withWomen = members.map((m, i) => (i === 1 || i === 2 ? ({ ...m, gender: "female" }) as AppUser : m));
+  const r = round({ availableTeeSets: [tee("white", "White", "men"), tee("red", "Red", "women"), tee("blue", "Blue", "women")] });
+  const n = buildNextUp({ rounds: [r], season: 2026, rsvps, activeMembers: withWomen, now });
+  assert.equal(n.mode === "prep" && n.items.find((i) => i.key === "tees")?.label, "2 players need a tee");
 });
 
 test("everything done → 5 of 5", () => {

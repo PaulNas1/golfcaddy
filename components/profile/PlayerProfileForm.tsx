@@ -12,7 +12,6 @@
 
 import { useEffect, useState } from "react";
 import Avatar from "@/components/ui/Avatar";
-import ToggleSwitch from "@/components/ui/ToggleSwitch";
 import {
   updateUser,
   deleteStoredImage,
@@ -45,8 +44,6 @@ export default function PlayerProfileForm({ appUser, onSaved }: PlayerProfileFor
     mobileNumber:  appUser.mobileNumber ?? "",
     dateOfBirth:   appUser.dateOfBirth ?? "",
     gender:        appUser.gender ?? "",
-    usesSeniorTees:  appUser.usesSeniorTees ?? false,
-    usesProBackTees: appUser.usesProBackTees ?? false,
   });
 
   // Re-sync when appUser changes externally (e.g. after a successful save)
@@ -58,8 +55,6 @@ export default function PlayerProfileForm({ appUser, onSaved }: PlayerProfileFor
       mobileNumber:  appUser.mobileNumber ?? "",
       dateOfBirth:   appUser.dateOfBirth ?? "",
       gender:        appUser.gender ?? "",
-      usesSeniorTees:  appUser.usesSeniorTees ?? false,
-      usesProBackTees: appUser.usesProBackTees ?? false,
     });
     setDistanceUnit(appUser.distanceUnit ?? "meters");
     setAvatarPreviewUrl(appUser.avatarUrl ?? "");
@@ -84,8 +79,6 @@ export default function PlayerProfileForm({ appUser, onSaved }: PlayerProfileFor
       mobileNumber:  appUser.mobileNumber ?? "",
       dateOfBirth:   appUser.dateOfBirth ?? "",
       gender:        appUser.gender ?? "",
-      usesSeniorTees:  appUser.usesSeniorTees ?? false,
-      usesProBackTees: appUser.usesProBackTees ?? false,
     });
     setDistanceUnit(appUser.distanceUnit ?? "meters");
     setAvatarPreviewUrl(appUser.avatarUrl ?? "");
@@ -142,8 +135,6 @@ export default function PlayerProfileForm({ appUser, onSaved }: PlayerProfileFor
         mobileNumber: draft.mobileNumber.trim() || null,
         dateOfBirth: draft.dateOfBirth || null,
         gender: draft.gender ? (draft.gender as UserGender) : null,
-        usesSeniorTees: draft.usesSeniorTees,
-        usesProBackTees: draft.usesProBackTees,
         distanceUnit,
       });
 
@@ -235,17 +226,6 @@ export default function PlayerProfileForm({ appUser, onSaved }: PlayerProfileFor
             </select>
           </label>
 
-          <ToggleSwitch
-            label="Do you regard yourself as a senior tee player?"
-            checked={draft.usesSeniorTees}
-            onChange={(v) => setDraft((d) => ({ ...d, usesSeniorTees: v }))}
-          />
-          <ToggleSwitch
-            label="Do you usually play pro/back tees?"
-            checked={draft.usesProBackTees}
-            onChange={(v) => setDraft((d) => ({ ...d, usesProBackTees: v }))}
-          />
-
           <div>
             <p className="mb-2 text-xs font-medium text-ink-muted">Distance display</p>
             <div className="inline-flex rounded-xl border border-surface-overlay bg-surface-muted p-1">
@@ -281,8 +261,6 @@ export default function PlayerProfileForm({ appUser, onSaved }: PlayerProfileFor
           <ProfileFact label="Mobile"       value={draft.mobileNumber} />
           <ProfileFact label="Date of birth" value={draft.dateOfBirth} />
           <ProfileFact label="Gender"       value={draft.gender ? draft.gender.charAt(0).toUpperCase() + draft.gender.slice(1) : null} />
-          <ProfileFact label="Senior tees"  value={draft.usesSeniorTees ? "Yes" : "No"} />
-          <ProfileFact label="Pro/back tees" value={draft.usesProBackTees ? "Yes" : "No"} />
           <ProfileFact label="Distance unit" value={distanceUnit === "yards" ? "Yards" : "Metres"} />
         </div>
       )}

@@ -137,7 +137,7 @@ export function getRoundDefaultTeeSet(round: Round) {
 }
 
 /** The bits of a player that decide which tee they play from. */
-export type TeePlayer = Pick<AppUser, "gender" | "usesSeniorTees" | "usesProBackTees">;
+export type TeePlayer = Pick<AppUser, "gender">;
 
 /**
  * The ladies' tee a woman plays from when the admin hasn't assigned one.
@@ -157,8 +157,6 @@ function getAutoWomensTeeSet(round: Round): CourseTeeSet | null {
  *   1. the admin's assignment for this player, if any
  *   2. women → the ladies' tee (when unambiguous)
  *   3. the round's default tee
- * Senior / pro-back tees aren't labelled in course data, so those players
- * stay on the default until an admin assigns them (see getViewerHoles note).
  */
 export function getPlayerTeeSet(
   round: Round,
@@ -295,7 +293,7 @@ export function withSeededCourseData(round: Round): Round {
  * 2. Otherwise fall back to round.courseHoles (the default tee set)
  *
  * Returns the holes plus an optional note to display when the user might
- * eventually get a different assignment (female / senior / pro player on default tees).
+ * eventually get a different assignment (female player on default tees).
  */
 export function getViewerHoles(
   round: Round,
@@ -307,16 +305,15 @@ export function getViewerHoles(
   if (!holes.length) return { holes: [], note: null, teeSet: null };
 
   // Still on the default tee but might not belong there (a woman on a course
-  // with no clear ladies' tee, or a senior / pro-back player): say so.
+  // with no clear ladies' tee): say so.
   const assigned = Boolean(viewer?.uid && round.playerTeeAssignments?.[viewer.uid]);
   const onDefault = teeSet?.id === getRoundDefaultTeeSet(round)?.id;
   const mightDiffer =
     viewer != null &&
     !assigned &&
     onDefault &&
-    ((viewer.gender === "female" && teeSet?.gender !== "women") ||
-      viewer.usesSeniorTees === true ||
-      viewer.usesProBackTees === true);
+    viewer.gender === "female" &&
+    teeSet?.gender !== "women";
 
   const note = mightDiffer
     ? "Showing the default tee · admin will confirm your tee before the round."
