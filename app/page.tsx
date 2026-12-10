@@ -35,12 +35,6 @@ const PROOF = [
   { num: "Auto", label: "handicaps & ladder, every round" },
 ];
 
-const PLANS = [
-  { name: "Starter", price: 29, members: 20, popular: false },
-  { name: "Club", price: 49, members: 40, popular: true },
-  { name: "Society", price: 79, members: 80, popular: false },
-];
-
 export default function RootPage() {
   const { firebaseUser, appUser, loading } = useAuth();
   const router = useRouter();
@@ -78,7 +72,6 @@ export default function RootPage() {
         <div className="hidden items-center gap-7 md:flex">
           <a href="#features" className="text-[15px] font-semibold text-mkt-muted hover:text-mkt-text">Features</a>
           <a href="#live" className="text-[15px] font-semibold text-mkt-muted hover:text-mkt-text">Live scoring</a>
-          <a href="#pricing" className="text-[15px] font-semibold text-mkt-muted hover:text-mkt-text">Pricing</a>
           <Link href="/signin" className="text-[15px] font-semibold text-mkt-text">Sign in</Link>
           <Link href="/signin" className="rounded-[11px] bg-mkt-primary px-5 py-2.5 text-[15px] font-bold text-white">Open app</Link>
         </div>
@@ -118,9 +111,7 @@ export default function RootPage() {
               </a>
             </div>
             <div className="flex flex-wrap items-center gap-4 text-sm font-medium text-mkt-muted">
-              <span>30 days free</span>
-              <span className="h-1 w-1 rounded-full bg-mkt-faint" />
-              <span>No credit card</span>
+              <span>Free to use</span>
               <span className="h-1 w-1 rounded-full bg-mkt-faint" />
               <span>No app store</span>
             </div>
@@ -239,48 +230,6 @@ export default function RootPage() {
               </div>
             ))}
           </div>
-        </div>
-      </div>
-
-      {/* Pricing */}
-      <div id="pricing" className="border-y border-mkt-border bg-mkt-card2 px-6 py-16 sm:px-14 sm:py-20">
-        <div className="mx-auto max-w-[1200px]">
-          <div className="mb-10 text-center">
-            <p className="mb-3.5 text-[13px] font-bold tracking-[0.1em] text-mkt-accent">PRICING</p>
-            <h2 className="mb-3 text-[32px] font-extrabold tracking-[-0.03em] sm:text-[40px]">Every feature. Pick your group size.</h2>
-            <p className="text-base text-mkt-muted">No tiers of features to compare. One price per size. Cancel anytime.</p>
-          </div>
-          <div className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-3">
-            {PLANS.map(({ name, price, members, popular }) => (
-              <div
-                key={name}
-                className={`relative flex flex-col rounded-[22px] bg-mkt-card p-7 ${
-                  popular ? "border-2 border-mkt-primary" : "border border-mkt-border"
-                }`}
-              >
-                {popular && (
-                  <span className="absolute -top-3 left-7 rounded-full bg-mkt-primary px-3 py-1 text-xs font-bold text-white">
-                    Most popular
-                  </span>
-                )}
-                <p className="text-lg font-bold">{name}</p>
-                <p className="my-1 text-sm text-mkt-muted">Up to {members} members</p>
-                <div className="my-6 flex items-baseline gap-1">
-                  <span className="font-mono text-[40px] font-extrabold tracking-[-0.03em]">A${price}</span>
-                  <span className="text-sm font-medium text-mkt-muted">/month</span>
-                </div>
-                <Link
-                  href="/create-group"
-                  className={`mt-auto rounded-xl py-3.5 text-center text-[15px] font-bold ${
-                    popular ? "bg-mkt-primary text-white" : "bg-white/10 text-mkt-text"
-                  }`}
-                >
-                  Start free trial
-                </Link>
-              </div>
-            ))}
-          </div>
-          <p className="mt-7 text-center text-sm text-mkt-muted">30 days free on every plan &middot; no credit card required</p>
         </div>
       </div>
 

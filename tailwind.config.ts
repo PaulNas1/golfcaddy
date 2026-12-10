@@ -12,7 +12,6 @@ import type { Config } from "tailwindcss";
  *   text-*         Semantic text hierarchy (title / body / muted / hint)
  *   status-*       Live / upcoming / completed round states
  *   announce-*     Pinned announcement amber palette
- *   sub-*          Subscription status badges
  *   provisional-*  Provisional-handicap indicator (purple)
  *   medal-*        Season ladder top-3 rank colors
  *   youRow-*       Season ladder "you" row highlight

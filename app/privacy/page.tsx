@@ -31,7 +31,7 @@ export default function PrivacyPage() {
           paras: ["We use personal information to:"],
           bullets: [
             "Provide the Service — run rounds, calculate scores and handicaps, and maintain ladders.",
-            "Manage your account, group membership and subscription.",
+            "Manage your account and group membership.",
             "Communicate with you about rounds, updates and support.",
             "Keep the Service secure and improve how it works.",
           ],

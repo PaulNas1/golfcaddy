@@ -47,14 +47,6 @@
   --live-text:     #DC2626;
   --live-ring:     #fca5a5;
 
-  /* Subscription status badges (platform-admin) */
-  --sub-exempt-bg:    var(--surface-muted); --sub-exempt-text:    var(--ink-muted);
-  --sub-trial-bg:     #FBF0DA; --sub-trial-text:     #B4780F;
-  --sub-active-bg:    #E3F3E8; --sub-active-text:    #178A3C;
-  --sub-pastdue-bg:   #FCEBDD; --sub-pastdue-text:   #C2410C;
-  --sub-suspended-bg: #FCE7E4; --sub-suspended-text: #DC2626;
-  --sub-none-bg:      var(--surface-muted); --sub-none-text:      var(--ink-muted);
-
   /* Provisional handicap indicator — purple, distinct from announce/status */
   --provisional-bg:   #F0E9FD;
   --provisional-text: #7C3AED;
@@ -106,12 +98,6 @@
     --live-text:     #FF6B5A;
     --live-ring:     #7f1d1d;
 
-    --sub-exempt-bg:    var(--surface-muted); --sub-exempt-text:    var(--ink-muted);
-    --sub-trial-bg:     rgba(232,180,90,.15); --sub-trial-text:     #E8B45A;
-    --sub-active-bg:    rgba(53,193,94,.15); --sub-active-text:    #35C15E;
-    --sub-pastdue-bg:   rgba(245,158,75,.15); --sub-pastdue-text:   #F59E4B;
-    --sub-suspended-bg: rgba(255,90,71,.15); --sub-suspended-text: #FF6B5A;
-    --sub-none-bg:      var(--surface-muted); --sub-none-text:      var(--ink-muted);
 
     --provisional-bg:   rgba(177,138,240,.17);
     --provisional-text: #B18AF0;
@@ -161,12 +147,6 @@
   --live-text:     #FF6B5A;
   --live-ring:     #7f1d1d;
 
-  --sub-exempt-bg:    var(--surface-muted); --sub-exempt-text:    var(--ink-muted);
-  --sub-trial-bg:     rgba(232,180,90,.15); --sub-trial-text:     #E8B45A;
-  --sub-active-bg:    rgba(53,193,94,.15); --sub-active-text:    #35C15E;
-  --sub-pastdue-bg:   rgba(245,158,75,.15); --sub-pastdue-text:   #F59E4B;
-  --sub-suspended-bg: rgba(255,90,71,.15); --sub-suspended-text: #FF6B5A;
-  --sub-none-bg:      var(--surface-muted); --sub-none-text:      var(--ink-muted);
 
   --provisional-bg:   rgba(177,138,240,.17);
   --provisional-text: #B18AF0;
@@ -215,12 +195,6 @@
   --live-text:     #DC2626;
   --live-ring:     #fca5a5;
 
-  --sub-exempt-bg:    var(--surface-muted); --sub-exempt-text:    var(--ink-muted);
-  --sub-trial-bg:     #FBF0DA; --sub-trial-text:     #B4780F;
-  --sub-active-bg:    #E3F3E8; --sub-active-text:    #178A3C;
-  --sub-pastdue-bg:   #FCEBDD; --sub-pastdue-text:   #C2410C;
-  --sub-suspended-bg: #FCE7E4; --sub-suspended-text: #DC2626;
-  --sub-none-bg:      var(--surface-muted); --sub-none-text:      var(--ink-muted);
 
   --provisional-bg:   #F0E9FD;
   --provisional-text: #7C3AED;

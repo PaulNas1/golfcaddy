@@ -59,16 +59,6 @@ const ADMIN_GUIDES: GuideItem[] = [
       "Handicaps are calculated automatically from scores — no manual entry needed.",
     ],
   },
-  {
-    icon: "💳",
-    title: "Billing & subscription",
-    steps: [
-      "Go to Admin → Settings → Billing to view your current plan and member count.",
-      "Your 30-day free trial supports up to 20 members.",
-      "Starter (A$29/mo) covers up to 20 members, Club (A$49/mo) up to 40, Society (A$79/mo) up to 80.",
-      "Cancel any time — no lock-in.",
-    ],
-  },
 ];
 
 const MEMBER_GUIDES: GuideItem[] = [

@@ -101,8 +101,6 @@ export default function CreateGroupPage() {
 
       // Write user doc first (rules allow isSignedIn + own uid),
       // then group + member batch (rules require isAdmin — user doc must exist first).
-      const trialEndsAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000);
-
       await createGroup({
         name: groupName.trim(),
         slug,
@@ -119,7 +117,6 @@ export default function CreateGroupPage() {
           to: adminEmail.trim(),
           adminName: adminName.trim(),
           groupName: groupName.trim(),
-          trialEndsAt: trialEndsAt.toISOString(),
         }),
       }).catch(() => {});
 

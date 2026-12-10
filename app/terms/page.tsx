@@ -52,42 +52,34 @@ export default function TermsPage() {
         },
         {
           num: "5",
-          heading: "Subscriptions and billing",
-          paras: [
-            "Paid plans are billed per group based on the plan you select. Every plan includes a 30-day free trial with no card required to start.",
-            "After the trial, subscriptions renew automatically for the billing period until cancelled. You can cancel at any time from your group settings; cancellation takes effect at the end of the current billing period, and fees already paid are non-refundable except where required by law.",
-          ],
-        },
-        {
-          num: "6",
           heading: "Your content",
           paras: [
             "You retain ownership of the content you and your members add — scores, photos, comments and group details. You grant GolfCaddy the limited licence needed to host, display and process that content so the Service can function for your group.",
           ],
         },
         {
-          num: "7",
+          num: "6",
           heading: "Availability and changes",
           paras: [
             "We aim to keep the Service running reliably but do not guarantee it will be uninterrupted or error-free. We may update, add or remove features over time, and we may update these Terms; where changes are material, we'll give reasonable notice.",
           ],
         },
         {
-          num: "8",
+          num: "7",
           heading: "Liability",
           paras: [
             'To the extent permitted by law, GolfCaddy is provided "as is" and we exclude implied warranties. Nothing in these Terms limits rights you have under the Australian Consumer Law that cannot lawfully be excluded. Our liability for any claim connected to the Service is limited to the amount you paid us in the 12 months before the claim.',
           ],
         },
         {
-          num: "9",
+          num: "8",
           heading: "Termination",
           paras: [
             "You may stop using the Service and delete your account at any time. We may suspend or terminate access if these Terms are breached. On termination, the rights granted to you end, though provisions that by their nature should survive will continue to apply.",
           ],
         },
         {
-          num: "10",
+          num: "9",
           heading: "Governing law",
           paras: [
             "These Terms are governed by the laws of Victoria, Australia, and you submit to the non-exclusive jurisdiction of the courts of that State.",
