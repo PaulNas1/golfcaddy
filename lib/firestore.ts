@@ -255,7 +255,7 @@ const mapCourseSnapshot = (raw: unknown): CourseSnapshot | null => {
       teeId: typeof tee.teeId === "string" ? tee.teeId : "",
       name: typeof tee.name === "string" ? tee.name : "",
       gender:
-        tee.gender === "women" || tee.gender === "mixed" ? tee.gender : "men",
+        tee.gender === "women" ? "women" : "men",
       courseRating:
         typeof tee.courseRating === "number" ? tee.courseRating : null,
       slope: typeof tee.slope === "number" ? tee.slope : null,

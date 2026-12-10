@@ -132,7 +132,7 @@ export interface Course {
   updatedAt: Date;
 }
 
-export type TeeGender = "men" | "women" | "mixed";
+export type TeeGender = "men" | "women";
 
 /**
  * One row of a tee's card. Par, stroke index and distance live *together* —

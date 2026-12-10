@@ -15,9 +15,7 @@ import {
   isBlocked,
   teeTotals,
   validateTee,
-  warningIssues,
 } from "@/lib/courseValidation";
-import { TeeIssueList } from "@/components/admin/courses/TeeIssueList";
 import { describeWriteError } from "@/components/admin/courses/writeError";
 import type { Course, TeeGender, TeeHole } from "@/types";
 
@@ -30,7 +28,6 @@ const CELL_CLASSNAME =
 const GENDERS: { value: TeeGender; label: string }[] = [
   { value: "men", label: "Men's" },
   { value: "women", label: "Women's" },
-  { value: "mixed", label: "Mixed" },
 ];
 
 /**
@@ -140,7 +137,6 @@ export default function TeeEditorPage() {
   );
 
   const blocked = isBlocked(issues);
-  const warnings = warningIssues(issues);
 
   const updateCell = (position: number, field: keyof RowDraft, value: string) => {
     setRows((current) =>
@@ -155,15 +151,6 @@ export default function TeeEditorPage() {
     if (!name.trim()) {
       setError("Give this tee a name before saving.");
       return;
-    }
-
-    if (warnings.length > 0) {
-      const confirmed = window.confirm(
-        `${warnings.length} warning${warnings.length === 1 ? "" : "s"} on this tee:\n\n` +
-          warnings.map((issue) => `· ${issue.message}`).join("\n") +
-          "\n\nSave anyway?"
-      );
-      if (!confirmed) return;
     }
 
     setSaving(true);
@@ -350,9 +337,6 @@ export default function TeeEditorPage() {
           />
         </div>
       </div>
-
-      {/* ── Validation ────────────────────────────────────────────────────── */}
-      <TeeIssueList issues={issues} />
 
       {/* ── Save ──────────────────────────────────────────────────────────── */}
       <div className="grid grid-cols-2 gap-2">
