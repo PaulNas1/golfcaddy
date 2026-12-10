@@ -48,12 +48,8 @@ export default function SeasonStatsPanel({ appUser, member }: SeasonStatsPanelPr
     currentSeasonStandings,
   } = useGroupData();
 
+  // null = follow the group's active season; a number = user picked one.
   const [selectedSeason, setSelectedSeason] = useState<number | null>(null);
-
-  // Default to current season on first data
-  useEffect(() => {
-    if (selectedSeason == null && currentSeason) setSelectedSeason(currentSeason);
-  }, [currentSeason, selectedSeason]);
 
   const activeSeason = selectedSeason ?? currentSeason;
 
@@ -181,7 +177,10 @@ export default function SeasonStatsPanel({ appUser, member }: SeasonStatsPanelPr
         <span className="mb-1 block text-xs font-medium uppercase tracking-wide text-ink-hint">Season</span>
         <select
           value={activeSeason}
-          onChange={(e) => setSelectedSeason(Number(e.target.value))}
+          onChange={(e) => {
+            const season = Number(e.target.value);
+            setSelectedSeason(season === currentSeason ? null : season);
+          }}
           className="w-full rounded-xl border border-surface-overlay bg-surface-card px-3 py-2 text-sm text-ink-body focus:outline-none focus:ring-2 focus:ring-brand-500"
         >
           {availableSeasons.map((s) => (
