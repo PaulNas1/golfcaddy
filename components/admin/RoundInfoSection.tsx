@@ -44,7 +44,7 @@ export default function RoundInfoSection({ round, group }: Props) {
         label="Handicap mode"
         value={
           group?.settings?.handicapMode === "ga_whs"
-            ? "GA-style (WHS)"
+            ? "GA-style"
             : group?.settings?.handicapMode === "slope_adjusted"
             ? "Slope adjusted"
             : "Local"

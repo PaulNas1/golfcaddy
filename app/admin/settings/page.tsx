@@ -880,59 +880,29 @@ export default function AdminSettingsPage() {
           <p className="text-xs text-ink-muted">
             e.g. pool&nbsp;6, best&nbsp;3 → average of the 3 highest Stableford scores from the last 6 rounds. Set best = pool to use all rounds.
           </p>
-          <div className="rounded-xl bg-surface-muted px-3 py-2.5 text-xs text-ink-body">
-            <span className="font-semibold">New players:</span> stroke only, no
-            ladder points, for their first {DEFAULT_CARDS_TO_ESTABLISH_HANDICAP} cards.
-            Their handicap is then set from those cards (slope-adjusted) and they
-            join the ladder.
-          </div>
 
           <div className="grid grid-cols-1 gap-2">
             <ModeButton
               label="Local GolfCaddy handicap"
               description="Use the group handicap exactly as stored against the player."
+              accent="sky"
               selected={settings.handicapMode === "local"}
               onClick={() => setHandicapMode("local", setSettings)}
             />
             <ModeButton
               label="Slope-adjusted handicap"
               description="Convert each player handicap into a playing handicap using the selected tee-set slope and rating for that round."
+              accent="green"
               selected={settings.handicapMode === "slope_adjusted"}
               onClick={() => setHandicapMode("slope_adjusted", setSettings)}
             />
             <ModeButton
-              label="GA-style (WHS)"
+              label="GA-style"
               description="Slope-adjusted playing handicap, and the handicap itself moves like Golf Australia's: best 8 of the last 20 score differentials, with soft/hard caps and exceptional-score cuts. Ignores the round pool and best cards above."
+              accent="amber"
               selected={settings.handicapMode === "ga_whs"}
               onClick={() => setHandicapMode("ga_whs", setSettings)}
             />
-          </div>
-          {settings.handicapMode === "ga_whs" && (
-            <div className="rounded-xl bg-surface-muted px-3 py-2.5 text-xs text-ink-body">
-              <p>
-                <span className="font-semibold">GA-style:</span> each player starts
-                from their earliest admin-entered handicap as 20 placeholder
-                scores; every
-                published Stableford card replaces the oldest one. Differential =
-                113 ÷ slope × (par + playing handicap + 36 − points − course
-                rating). Cards without slope or course rating are skipped. Rolls
-                across seasons. No PCC.
-              </p>
-              <p className="mt-1">
-                Only players in a round are recalculated when it is published.
-              </p>
-            </div>
-          )}
-          <div className="rounded-xl border border-blue-100 bg-blue-50 px-3 py-3 text-xs text-blue-900">
-            <p className="font-medium">How this setting works</p>
-            <p className="mt-1">
-              `Local`, `slope-adjusted` and `GA-style` change the playing handicap
-              frozen on new scorecards after you save settings.
-            </p>
-            <p className="mt-1">
-              Switching modes does not retroactively rescore old rounds or
-              recalculate published results.
-            </p>
           </div>
         </div>
       </CollapsibleSettingsSection>
@@ -1514,31 +1484,69 @@ function ToggleRow({
   );
 }
 
+// One colour per handicap mode. Mid-tone accents (and a translucent tint when
+// selected) read in both light and dark themes without globals.css overrides.
+// Full class strings so Tailwind can see them.
+const MODE_ACCENTS = {
+  sky: {
+    stripe: "border-l-sky-500",
+    selected: "border-sky-500 ring-sky-500 bg-sky-500/10",
+    radio: "border-sky-500",
+    dot: "bg-sky-500",
+  },
+  green: {
+    stripe: "border-l-brand-600",
+    // brand-600 is a CSS variable, which can't take an opacity modifier.
+    selected: "border-brand-600 ring-brand-600 bg-green-600/10",
+    radio: "border-brand-600",
+    dot: "bg-brand-600",
+  },
+  amber: {
+    stripe: "border-l-amber-500",
+    selected: "border-amber-500 ring-amber-500 bg-amber-500/10",
+    radio: "border-amber-500",
+    dot: "bg-amber-500",
+  },
+} as const;
+
 function ModeButton({
   label,
   description,
+  accent,
   selected,
   onClick,
 }: {
   label: string;
   description: string;
+  accent: keyof typeof MODE_ACCENTS;
   selected: boolean;
   onClick: () => void;
 }) {
+  const colours = MODE_ACCENTS[accent];
   return (
     <button
       type="button"
+      role="radio"
+      aria-checked={selected}
       onClick={onClick}
-      className={`rounded-xl border px-3 py-3 text-left transition-colors ${
+      className={`flex items-start gap-3 rounded-xl border border-l-4 px-3 py-3 text-left transition-colors ${colours.stripe} ${
         selected
-          ? "border-surface-selectedBorder bg-surface-selected"
-          : "border-surface-overlay bg-surface-muted"
+          ? `ring-1 ${colours.selected}`
+          : "border-surface-overlay bg-surface-card hover:bg-surface-muted"
       }`}
     >
-      <span className="block text-sm font-semibold text-ink-title">
-        {label}
+      <span
+        aria-hidden="true"
+        className={`mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full border-2 ${colours.radio}`}
+      >
+        {selected && <span className={`h-2 w-2 rounded-full ${colours.dot}`} />}
       </span>
-      <span className="block text-xs text-ink-muted">{description}</span>
+      <span className="min-w-0">
+        <span className="block text-sm font-semibold text-ink-title">
+          {label}
+        </span>
+        <span className="block text-xs text-ink-muted">{description}</span>
+      </span>
     </button>
   );
 }
@@ -1645,7 +1653,7 @@ function getPointsSummary(pointsTable: GroupSettings["pointsTable"]) {
 function getHandicapSummary(settings: GroupSettings) {
   const handicapModeLabel =
     settings.handicapMode === "ga_whs"
-      ? "GA-style (WHS)"
+      ? "GA-style"
       : settings.handicapMode === "slope_adjusted"
         ? "Slope-adjusted"
         : "Local";

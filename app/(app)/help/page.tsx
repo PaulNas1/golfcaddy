@@ -28,8 +28,22 @@ const ADMIN_GUIDES: GuideItem[] = [
     steps: [
       "Go to Admin → Settings. Tap the logo to change it, and edit the group name in place.",
       "The Season card shows the active season. New rounds and ladder points go into it. Use Change season only when a new season starts.",
-      "Set Ladder points, Season total and Handicap before the season starts. Handicap has three modes: Local, Slope-adjusted and GA-style (WHS).",
-      "Season rules lock automatically once the season's first round is published. An admin can unlock them, but changes only apply from then on. Past rounds are not recalculated.",
+      "Set Ladder points, Season total and Handicap before the season starts. Handicap has three modes: Local, Slope-adjusted and GA-style (see Handicap modes below).",
+      "Season rules lock automatically once the season's first round is published. An admin can unlock them. Handicap and ladder points changes only apply from then on. A Season total change is different: the whole season's ladder is rebuilt with the new rule the next time a round is published.",
+    ],
+  },
+  {
+    icon: "📊",
+    title: "Handicap modes",
+    steps: [
+      "Each mode does two jobs: it sets the playing handicap a player gets on the day, and it decides how their handicap moves after results are published.",
+      "Local — On the day: the player's handicap as stored, rounded to a whole number. Afterwards: the handicap moves towards 36 points. GolfCaddy averages the best cards from the round pool (e.g. best 4 of the last 8). Each point above 36 cuts the handicap by 0.2 (at most 3.0 per round). Each point below 36 adds 0.2 (at most 1.0 per round).",
+      "Slope-adjusted — On the day: the Golf Australia daily handicap for that tee: handicap × slope ÷ 113, plus (course rating − par), then × 0.93. Women get a slightly higher factor. Harder tees give more strokes. Afterwards: moves exactly like Local.",
+      "GA-style — On the day: same as Slope-adjusted. Afterwards: moves like a Golf Australia handicap. Each player keeps a record of their last 20 scores, and their handicap is the average of the best 8.",
+      "GA-style details: each card's score is 113 ÷ slope × (par + playing handicap + 36 − points − course rating). A player's record starts as 20 copies of their first admin-entered handicap, and each new card replaces the oldest. The record carries over between seasons.",
+      "GA-style limits: a rise of more than 3.0 above the player's lowest handicap in the last 12 months only counts half, and it can never go more than 5.0 above that low. A card 7 or more below their handicap takes an extra 1 off (10 or more takes 2). Cards without slope or course rating are skipped. The round pool and best cards settings are ignored.",
+      "In every mode, new players play their first 4 cards on probation, stroke only. Those cards set their first official handicap.",
+      "Publishing a round only changes handicaps for the players in that round. Switching modes only affects scorecards started after you save. Past rounds and results are never rescored.",
     ],
   },
   {
@@ -147,6 +161,9 @@ const MEMBER_GUIDES: GuideItem[] = [
       "Tap the Ladder tab for the full season standings. Points go by your finishing position in each round, after countback.",
       "New players: your first 4 cards are stroke cards that set your handicap. You'll start earning ladder points after that.",
       "Your handicap updates when the admin publishes results for a round you played.",
+      "Your group uses one of three handicap modes, set by the admin. Local: you play off your handicap as it is. Slope-adjusted: your playing handicap is adjusted for the tee's difficulty, so harder tees give you more strokes. GA-style: playing handicap as Slope-adjusted, and your handicap works like a Golf Australia one.",
+      "Local and Slope-adjusted: your handicap moves towards 36 points. Scoring above 36 brings it down (up to 3.0 per round), and scoring below 36 nudges it up (up to 1.0 per round).",
+      "GA-style: your handicap is the average of your best 8 scores from your last 20 rounds. One bad round can only push it up so far, and an exceptional round brings it down faster.",
     ],
   },
   {
