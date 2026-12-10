@@ -23,6 +23,13 @@ const geistMono = localFont({
 export const metadata: Metadata = {
   title: "GolfCaddy",
   description: "Private golf group competition and community app",
+  // Private members-only app: ask search engines not to list any page.
+  robots: {
+    index: false,
+    follow: false,
+    nocache: true,
+    googleBot: { index: false, follow: false },
+  },
   manifest: process.env.NODE_ENV === "production" ? "/manifest.json" : undefined,
   appleWebApp: {
     capable: true,

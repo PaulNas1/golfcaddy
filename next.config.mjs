@@ -71,6 +71,12 @@ const nextConfig = {
   async headers() {
     return [
       {
+        // Private members-only app: keep every URL (pages, images, manifest)
+        // out of search results.
+        source: "/:path*",
+        headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
+      },
+      {
         source: "/sw.js",
         headers: [
           {
