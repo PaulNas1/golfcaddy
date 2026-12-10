@@ -3,7 +3,8 @@
 export type UserRole = "member" | "moderator" | "admin";
 export type UserStatus = "pending" | "active" | "retired" | "suspended";
 export type UserGender = "male" | "female";
-export type HandicapMode = "local" | "slope_adjusted";
+/** ga_whs = GA-style (WHS): slope-adjusted playing handicap + best 8 of 20 differentials. */
+export type HandicapMode = "local" | "slope_adjusted" | "ga_whs";
 export type HandicapStatus = "provisional" | "official";
 export type DistanceUnit = "meters" | "yards";
 

@@ -40,7 +40,7 @@ import {
 } from "@/lib/teeTimes";
 import { useAuth } from "@/contexts/AuthContext";
 import { useGroupData } from "@/contexts/GroupDataContext";
-import { calculatePlayingHandicap } from "@/lib/scoring";
+import { calculatePlayingHandicap, usesSlopeAdjustedPlayingHandicap } from "@/lib/scoring";
 import { normaliseGroupSettings } from "@/lib/settings";
 import { uploadFeedPostImages, validateImageFile } from "@/lib/storageUploads";
 import { useLiveStandings } from "@/hooks/useLiveStandings";
@@ -567,7 +567,7 @@ export default function RoundDetailPage() {
             <p className="text-xs text-ink-muted">
               Your playing HCP:{" "}
               <span className="font-semibold text-ink-title">{myPlayingHandicap}</span>
-              {groupSettings.handicapMode === "slope_adjusted" && (
+              {usesSlopeAdjustedPlayingHandicap(groupSettings.handicapMode) && (
                 <span className="ml-1 text-ink-hint">(slope adjusted)</span>
               )}
             </p>

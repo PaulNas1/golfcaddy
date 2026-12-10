@@ -61,6 +61,12 @@ import type {
 } from "@/types";
 import { DocIdProblems } from "./docIds";
 import {
+  calculateWhsHandicap,
+  getWhsHandicapTransition,
+  resolveWhsSeed,
+} from "./handicapEngine";
+import type { WhsCalculation, WhsRoundInput, WhsSeed } from "./handicapEngine";
+import {
   buildSeasonStandings,
   calculateHandicapTransition,
   collectSidePrizeWinners,
@@ -711,6 +717,8 @@ type RebuiltSeasonHandicap = {
   currentHandicap: number;
   handicapStatus: "official" | "provisional";
   officialHandicapAssignedAt: Date | null;
+  /** GA-style mode only: the full record replay, for the preview. */
+  whs: { calculation: WhsCalculation; seedSource: "admin" | "probation" | "fallback" } | null;
   historyEntries: Array<
     Omit<HandicapHistory, "id" | "createdAt" | "changedBy" | "changedByName">
   >;
@@ -790,12 +798,19 @@ function rebuildSeasonHandicapHistory({
   seasonHistory,
   handicapRoundsWindow,
   handicapBestX,
+  whs,
 }: {
   standings: SeasonStanding[];
   membersById: Map<string, Member>;
   seasonHistory: HandicapHistory[];
   handicapRoundsWindow: number;
   handicapBestX: number;
+  /** Set when the group is in GA-style (WHS) mode. */
+  whs?: {
+    roundsByMember: Map<string, WhsRoundInput[]>;
+    /** All seasons, minus the published rows being rebuilt. */
+    seedHistoryByMember: Map<string, HandicapHistory[]>;
+  };
 }) {
   const seasonHistoryByMember = new Map<string, HandicapHistory[]>();
   seasonHistory.forEach((entry) => {
@@ -820,18 +835,50 @@ function rebuildSeasonHandicapHistory({
     let currentHandicap = baseline.currentHandicap;
     let handicapStatus = baseline.handicapStatus;
     let officialHandicapAssignedAt = baseline.officialHandicapAssignedAt;
+    const whsRounds = whs?.roundsByMember.get(standing.memberId) ?? [];
+    // GA-style: official players replay their WHS record from the seed;
+    // probation players use the stroke-card rule until they go official,
+    // and that handicap then seeds their record.
+    let whsSeed: (WhsSeed & { source: "admin" | "probation" | "fallback" }) | null =
+      whs && handicapStatus === "official"
+        ? resolveWhsSeed({
+            history: whs.seedHistoryByMember.get(standing.memberId) ?? [],
+            fallbackHandicap: currentHandicap,
+          })
+        : null;
 
     chronologicalResults.forEach((roundResult) => {
       cumulativeResults.push(roundResult);
-      const transition = calculateHandicapTransition({
-        currentHandicap,
-        handicapStatus,
-        officialHandicapAssignedAt,
-        roundResults: cumulativeResults,
-        window: handicapRoundsWindow,
-        bestX: handicapBestX,
-        effectiveAt: roundResult.date,
-      });
+      let transition: ReturnType<typeof calculateHandicapTransition>;
+      if (whsSeed) {
+        transition = getWhsHandicapTransition({
+          calculation: calculateWhsHandicap({
+            seed: whsSeed,
+            rounds: whsRounds.filter(
+              (round) => round.date.getTime() <= roundResult.date.getTime()
+            ),
+          }),
+          roundId: roundResult.roundId,
+          officialHandicapAssignedAt,
+        });
+      } else {
+        transition = calculateHandicapTransition({
+          currentHandicap,
+          handicapStatus,
+          officialHandicapAssignedAt,
+          roundResults: cumulativeResults,
+          window: handicapRoundsWindow,
+          bestX: handicapBestX,
+          effectiveAt: roundResult.date,
+        });
+        if (whs && transition.handicapStatus === "official") {
+          whsSeed = {
+            handicap: transition.nextHandicap,
+            date: roundResult.date,
+            source: "probation",
+          };
+        }
+      }
 
       historyEntries.push({
         groupId: standing.groupId,
@@ -861,10 +908,79 @@ function rebuildSeasonHandicapHistory({
       handicapStatus,
       officialHandicapAssignedAt,
       historyEntries,
+      whs: whsSeed
+        ? {
+            calculation: calculateWhsHandicap({ seed: whsSeed, rounds: whsRounds }),
+            seedSource: whsSeed.source,
+          }
+        : null,
     });
   });
 
   return rebuilt;
+}
+
+/**
+ * Every published Stableford card per player for GA-style (WHS) mode, across
+ * seasons up to `upToSeason`. Slope, rating and par come off the scorecard
+ * (the tee actually played), then the ladder row, then the round.
+ * `pending` is a round being published right now (not yet in Firestore).
+ */
+async function loadWhsRoundsByMember({
+  groupId,
+  upToSeason,
+  pending,
+}: {
+  groupId: string;
+  upToSeason: number;
+  pending?: { round: Round; results: Results; scorecards: Scorecard[] };
+}) {
+  const snap = await getDocs(
+    query(collection(db, "results"), where("groupId", "==", groupId))
+  );
+  const stored = await Promise.all(
+    snap.docs
+      .map(mapResults)
+      .filter(
+        (result) =>
+          result.season <= upToSeason && result.roundId !== pending?.round.id
+      )
+      .map(async (results) => {
+        const [round, scorecards] = await Promise.all([
+          getRound(results.roundId),
+          getScorecardsForRound(results.roundId),
+        ]);
+        return { round, results, scorecards };
+      })
+  );
+  const roundsByMember = new Map<string, WhsRoundInput[]>();
+  [...stored, ...(pending ? [pending] : [])].forEach(({ round, results, scorecards }) => {
+    const cardsByPlayer = new Map(scorecards.map((card) => [card.playerId, card]));
+    results.rankings.forEach((ranking) => {
+      const card = cardsByPlayer.get(ranking.playerId);
+      const rounds = roundsByMember.get(ranking.playerId) ?? [];
+      rounds.push({
+        roundId: results.roundId,
+        date: round?.date ?? results.publishedAt,
+        label: round ? `R${round.roundNumber} ${round.courseName}` : results.roundId,
+        stableford: ranking.stablefordTotal,
+        par: card?.coursePar ?? ranking.coursePar ?? round?.coursePar,
+        handicapAtTime: card?.handicapAtTime ?? ranking.handicap,
+        slopeRating: card?.slopeRating ?? ranking.slopeRating ?? round?.slopeRating,
+        courseRating: card?.courseRating ?? ranking.courseRating ?? round?.courseRating,
+      });
+      roundsByMember.set(ranking.playerId, rounds);
+    });
+  });
+  return roundsByMember;
+}
+
+function groupHistoryByMember(entries: HandicapHistory[]) {
+  const byMember = new Map<string, HandicapHistory[]>();
+  entries.forEach((entry) => {
+    byMember.set(entry.memberId, [...(byMember.get(entry.memberId) ?? []), entry]);
+  });
+  return byMember;
 }
 
 function getHistorySortTime(entry: Pick<HandicapHistory, "roundDate" | "createdAt">) {
@@ -2273,6 +2389,25 @@ export const publishRoundResultsWithStage3 = async ({
   );
   standingProblems.throwIfAny("Cannot publish these results");
 
+  // GA-style (WHS): each player's record is replayed from their seed. Only
+  // loaded in that mode, so Local / Slope-adjusted publishes are unchanged.
+  const whs =
+    groupSettings.handicapMode === "ga_whs"
+      ? await Promise.all([
+          loadWhsRoundsByMember({
+            groupId: round.groupId,
+            upToSeason: round.season,
+            pending: { round, results: officialResults, scorecards },
+          }),
+          getDocs(
+            query(collection(db, "handicapHistory"), where("groupId", "==", round.groupId))
+          ),
+        ]).then(([roundsByMember, historySnap]) => ({
+          roundsByMember,
+          historyByMember: groupHistoryByMember(historySnap.docs.map(mapHandicapHistory)),
+        }))
+      : null;
+
   const usersById = new Map(activeUsers.map((user) => [user.uid, user]));
   const batch = writeBatch(db);
   const author = publishedBy ?? activeUsers.find((user) => user.role === "admin");
@@ -2319,8 +2454,24 @@ export const publishRoundResultsWithStage3 = async ({
         (ranking) => ranking.playerId === standing.memberId
       )?.handicap ??
       0;
-    const handicapOutcome = getPublishHandicapTransition(
-      playedThisRoundIds.has(standing.memberId),
+    const playedThisRound = playedThisRoundIds.has(standing.memberId);
+    const handicapOutcome =
+      whs &&
+      playedThisRound &&
+      inferHandicapStatus(currentHandicap, member?.handicapStatus) === "official"
+        ? getWhsHandicapTransition({
+            calculation: calculateWhsHandicap({
+              seed: resolveWhsSeed({
+                history: whs.historyByMember.get(standing.memberId) ?? [],
+                fallbackHandicap: currentHandicap,
+              }),
+              rounds: whs.roundsByMember.get(standing.memberId) ?? [],
+            }),
+            roundId: round.id,
+            officialHandicapAssignedAt: member?.officialHandicapAssignedAt ?? null,
+          })
+        : getPublishHandicapTransition(
+      playedThisRound,
       {
       currentHandicap,
       handicapStatus: inferHandicapStatus(
@@ -2594,6 +2745,40 @@ export const getLatestHandicapHistoryForMemberSeason = async (
   return history[0] ?? null;
 };
 
+async function loadWhsRebuildInputs({
+  groupId,
+  season,
+  allHistory,
+}: {
+  groupId: string;
+  season: number;
+  allHistory: HandicapHistory[];
+}) {
+  return {
+    roundsByMember: await loadWhsRoundsByMember({ groupId, upToSeason: season }),
+    // The season's published rows are what is being rebuilt, so they cannot
+    // seed it; later seasons' admin entries don't apply to an older season.
+    seedHistoryByMember: groupHistoryByMember(
+      allHistory.filter(
+        (entry) =>
+          entry.season <= season &&
+          !(entry.season === season && entry.source === "published_round")
+      )
+    ),
+  };
+}
+
+export type WhsPreviewPlayer = {
+  memberId: string;
+  memberName: string;
+  currentHandicap: number | null;
+  newHandicap: number;
+  /** Null for a player still on probation (stroke cards). */
+  seed: { handicap: number; date: Date; source: "admin" | "probation" | "fallback" } | null;
+  usableRounds: number;
+  skippedRounds: Array<{ label: string; reason: string }>;
+};
+
 export const previewSeasonHandicapRebuild = async (
   groupId: string,
   season: number
@@ -2624,15 +2809,20 @@ export const previewSeasonHandicapRebuild = async (
     settings: group?.settings,
   });
   const membersById = new Map(groupMembers.map((member) => [member.id, member]));
-  const seasonHistory = historySnap.docs
-    .map(mapHandicapHistory)
-    .filter((entry) => entry.season === season);
+  const allHistory = historySnap.docs.map(mapHandicapHistory);
+  const seasonHistory = allHistory.filter((entry) => entry.season === season);
+  const groupSettings = normaliseGroupSettings(group?.settings);
+  const whs =
+    groupSettings.handicapMode === "ga_whs"
+      ? await loadWhsRebuildInputs({ groupId, season, allHistory })
+      : undefined;
   const rebuilt = rebuildSeasonHandicapHistory({
     standings,
     membersById,
     seasonHistory,
-    handicapRoundsWindow: normaliseGroupSettings(group?.settings).handicapRoundsWindow,
-    handicapBestX: normaliseGroupSettings(group?.settings).handicapBestX,
+    handicapRoundsWindow: groupSettings.handicapRoundsWindow,
+    handicapBestX: groupSettings.handicapBestX,
+    whs,
   });
   const syncMemberSnapshot = shouldSyncMemberSeasonSnapshot(group, season);
 
@@ -2653,13 +2843,39 @@ export const previewSeasonHandicapRebuild = async (
     }
   });
 
+  const whsPlayers: WhsPreviewPlayer[] = whs
+    ? standings
+        .map((standing) => {
+          const rebuiltEntry = rebuilt.get(standing.memberId);
+          const calculation = rebuiltEntry?.whs?.calculation;
+          return {
+            memberId: standing.memberId,
+            memberName: standing.memberName,
+            currentHandicap: membersById.get(standing.memberId)?.currentHandicap ?? null,
+            newHandicap: rebuiltEntry?.currentHandicap ?? 0,
+            seed:
+              calculation && rebuiltEntry?.whs
+                ? { ...calculation.seed, source: rebuiltEntry.whs.seedSource }
+                : null,
+            usableRounds: calculation?.scored.length ?? 0,
+            skippedRounds: (calculation?.skipped ?? []).map((round) => ({
+              label: round.label ?? round.roundId,
+              reason: round.reason,
+            })),
+          };
+        })
+        .sort((a, b) => a.memberName.localeCompare(b.memberName))
+    : [];
+
   return {
     season,
     standings: standings.length,
     membersChanged,
     historyRows,
     existingHistoryRows: seasonHistory.filter((entry) => entry.source === "published_round").length,
-    handicapWindow: normaliseGroupSettings(group?.settings).handicapRoundsWindow,
+    handicapWindow: groupSettings.handicapRoundsWindow,
+    handicapMode: groupSettings.handicapMode,
+    whsPlayers,
   };
 };
 
@@ -2696,15 +2912,20 @@ export const rebuildSeasonHandicaps = async ({
     settings: group?.settings,
   });
   const membersById = new Map(groupMembers.map((member) => [member.id, member]));
-  const seasonHistory = historySnap.docs
-    .map(mapHandicapHistory)
-    .filter((entry) => entry.season === season);
+  const allHistory = historySnap.docs.map(mapHandicapHistory);
+  const seasonHistory = allHistory.filter((entry) => entry.season === season);
+  const groupSettings = normaliseGroupSettings(group?.settings);
+  const whs =
+    groupSettings.handicapMode === "ga_whs"
+      ? await loadWhsRebuildInputs({ groupId, season, allHistory })
+      : undefined;
   const rebuilt = rebuildSeasonHandicapHistory({
     standings,
     membersById,
     seasonHistory,
-    handicapRoundsWindow: normaliseGroupSettings(group?.settings).handicapRoundsWindow,
-    handicapBestX: normaliseGroupSettings(group?.settings).handicapBestX,
+    handicapRoundsWindow: groupSettings.handicapRoundsWindow,
+    handicapBestX: groupSettings.handicapBestX,
+    whs,
   });
   const syncMemberSnapshot = shouldSyncMemberSeasonSnapshot(group, season);
   const writer = createBatchedWriter();

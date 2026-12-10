@@ -336,3 +336,355 @@ export function getPublishHandicapTransition(
   if (!playedThisRound) return null;
   return calculateHandicapTransition(args);
 }
+
+// ── GA-style (WHS) handicap ─────────────────────────────────────────────────
+//
+// A third handicap mode modelled on Golf Australia's World Handicap System:
+//   • each Stableford card becomes a score differential:
+//       adjusted gross = par + playing handicap (handicapAtTime) + 36 − points
+//       differential   = (113 ÷ slope) × (adjusted gross − course rating)
+//   • handicap = average of the best 8 of the last 20 differentials, rolling
+//     across seasons (no reset each season)
+//   • the record starts as 20 placeholder differentials equal to the player's
+//     earliest admin-entered handicap; each usable round pushes out the oldest
+//   • soft cap / hard cap against the lowest handicap of the last 12 months
+//   • exceptional-score reductions; no PCC
+// Rounds without slope or course rating (or par / playing handicap / points)
+// are skipped and the reason recorded.
+
+export const WHS_RECORD_SIZE = 20;
+export const WHS_BEST_COUNT = 8;
+export const WHS_SOFT_CAP_THRESHOLD = 3;
+export const WHS_HARD_CAP = 5;
+const WHS_LOW_HANDICAP_WINDOW_MS = 365 * 24 * 60 * 60 * 1000;
+
+const roundTenth = (value: number) => Number(value.toFixed(1));
+const isPositiveNumber = (value: unknown): value is number =>
+  typeof value === "number" && Number.isFinite(value) && value > 0;
+
+export type WhsRoundInput = {
+  roundId: string;
+  date: Date;
+  /** Shown in previews, e.g. "R3 Growling Frog". */
+  label?: string;
+  stableford: number | null | undefined;
+  par: number | null | undefined;
+  /** Playing (daily) handicap frozen on the card: scorecards.handicapAtTime. */
+  handicapAtTime: number | null | undefined;
+  slopeRating: number | null | undefined;
+  courseRating: number | null | undefined;
+};
+
+export type WhsSkippedRound = {
+  roundId: string;
+  date: Date;
+  label?: string;
+  reason: string;
+};
+
+export type WhsScoredRound = {
+  roundId: string;
+  date: Date;
+  label?: string;
+  stableford: number;
+  adjustedGross: number;
+  differential: number;
+  handicapBefore: number;
+  handicapAfter: number;
+  /** Uncapped best-8 average. */
+  rawHandicap: number;
+  lowHandicap: number;
+  cap: "none" | "soft" | "hard";
+  exceptionalReduction: 0 | 1 | 2;
+  /** Real rounds inside the best 8 after this round. */
+  bestRoundIds: string[];
+  placeholdersInBest: number;
+};
+
+export type WhsSeed = { handicap: number; date: Date };
+
+export type WhsCalculation = {
+  seed: WhsSeed;
+  handicap: number;
+  scored: WhsScoredRound[];
+  skipped: WhsSkippedRound[];
+  /** Placeholder differentials still in the record. */
+  placeholdersRemaining: number;
+};
+
+export function getWhsSkipReason(round: WhsRoundInput): string | null {
+  if (!isPositiveNumber(round.stableford)) return "No Stableford points on the card";
+  const missing: string[] = [];
+  if (!isPositiveNumber(round.slopeRating)) missing.push("slope rating");
+  if (!isPositiveNumber(round.courseRating)) missing.push("course rating");
+  if (!isPositiveNumber(round.par)) missing.push("par");
+  if (typeof round.handicapAtTime !== "number" || !Number.isFinite(round.handicapAtTime)) {
+    missing.push("playing handicap (handicapAtTime)");
+  }
+  return missing.length > 0 ? `Missing ${missing.join(", ")}` : null;
+}
+
+export function calculateWhsAdjustedGross({
+  par,
+  handicapAtTime,
+  stableford,
+}: {
+  par: number;
+  handicapAtTime: number;
+  stableford: number;
+}) {
+  return par + handicapAtTime + 36 - stableford;
+}
+
+export function calculateWhsDifferential({
+  adjustedGross,
+  slopeRating,
+  courseRating,
+}: {
+  adjustedGross: number;
+  slopeRating: number;
+  courseRating: number;
+}) {
+  return roundTenth((113 / slopeRating) * (adjustedGross - courseRating));
+}
+
+/** 7.0–9.9 better than the handicap in effect → 1; 10.0+ → 2. */
+export function getExceptionalScoreReduction(
+  handicapInEffect: number,
+  differential: number
+): 0 | 1 | 2 {
+  const margin = roundTenth(handicapInEffect - differential);
+  if (margin >= 10) return 2;
+  if (margin >= 7) return 1;
+  return 0;
+}
+
+/**
+ * Soft cap: any rise more than 3.0 above the 12-month low counts at 50%.
+ * Hard cap: never more than 5.0 above that low.
+ */
+export function applyWhsCaps(rawHandicap: number, lowHandicap: number) {
+  const rise = roundTenth(rawHandicap - lowHandicap);
+  if (rise <= WHS_SOFT_CAP_THRESHOLD) {
+    return { handicap: rawHandicap, cap: "none" as const };
+  }
+  const softCapped = lowHandicap + WHS_SOFT_CAP_THRESHOLD + (rise - WHS_SOFT_CAP_THRESHOLD) / 2;
+  if (softCapped > lowHandicap + WHS_HARD_CAP) {
+    return { handicap: roundTenth(lowHandicap + WHS_HARD_CAP), cap: "hard" as const };
+  }
+  return { handicap: roundTenth(softCapped), cap: "soft" as const };
+}
+
+/**
+ * Lowest handicap in effect during the 12 months before `date`: every value
+ * issued in that window plus the one already in effect when it opened.
+ */
+function getLowHandicap(issued: Array<{ date: Date; handicap: number }>, date: Date) {
+  const windowStart = date.getTime() - WHS_LOW_HANDICAP_WINDOW_MS;
+  const inWindow = issued.filter((entry) => entry.date.getTime() >= windowStart);
+  const before = issued.filter((entry) => entry.date.getTime() < windowStart);
+  const candidates = before.length > 0 ? [...inWindow, before[before.length - 1]] : inWindow;
+  if (candidates.length === 0) return issued[issued.length - 1].handicap;
+  return Math.min(...candidates.map((entry) => entry.handicap));
+}
+
+/**
+ * Replays a player's WHS record from their seed. Rounds dated on or before
+ * the seed are skipped: the starting handicap already reflects them (only
+ * probation seeds carry a real date; admin seeds count every round).
+ */
+export function calculateWhsHandicap({
+  seed,
+  rounds,
+}: {
+  seed: WhsSeed;
+  rounds: WhsRoundInput[];
+}): WhsCalculation {
+  type Entry = { value: number; roundId: string | null };
+  let record: Entry[] = Array.from({ length: WHS_RECORD_SIZE }, () => ({
+    value: seed.handicap,
+    roundId: null,
+  }));
+  const issued = [{ date: seed.date, handicap: seed.handicap }];
+  let current = seed.handicap;
+  const scored: WhsScoredRound[] = [];
+  const skipped: WhsSkippedRound[] = [];
+
+  const chronological = rounds
+    .slice()
+    .sort((a, b) => a.date.getTime() - b.date.getTime() || a.roundId.localeCompare(b.roundId));
+
+  for (const round of chronological) {
+    const base = { roundId: round.roundId, date: round.date, label: round.label };
+    if (round.date.getTime() <= seed.date.getTime()) {
+      skipped.push({ ...base, reason: "Played before the starting handicap was set (already reflected in it)" });
+      continue;
+    }
+    const reason = getWhsSkipReason(round);
+    if (reason) {
+      skipped.push({ ...base, reason });
+      continue;
+    }
+
+    const stableford = round.stableford as number;
+    const adjustedGross = calculateWhsAdjustedGross({
+      par: round.par as number,
+      handicapAtTime: round.handicapAtTime as number,
+      stableford,
+    });
+    const differential = calculateWhsDifferential({
+      adjustedGross,
+      slopeRating: round.slopeRating as number,
+      courseRating: round.courseRating as number,
+    });
+    const lowHandicap = getLowHandicap(issued, round.date);
+
+    record = [...record, { value: differential, roundId: round.roundId }].slice(-WHS_RECORD_SIZE);
+
+    const exceptionalReduction = getExceptionalScoreReduction(current, differential);
+    if (exceptionalReduction > 0) {
+      record = record.map((entry) => ({
+        ...entry,
+        value: roundTenth(entry.value - exceptionalReduction),
+      }));
+    }
+
+    const best = record
+      .slice()
+      .sort((a, b) => a.value - b.value)
+      .slice(0, WHS_BEST_COUNT);
+    const rawHandicap = roundTenth(best.reduce((sum, entry) => sum + entry.value, 0) / best.length);
+    const capped = applyWhsCaps(rawHandicap, lowHandicap);
+    const handicapAfter = Math.max(0, capped.handicap);
+
+    scored.push({
+      ...base,
+      stableford,
+      adjustedGross,
+      differential,
+      handicapBefore: current,
+      handicapAfter,
+      rawHandicap,
+      lowHandicap,
+      cap: capped.cap,
+      exceptionalReduction,
+      bestRoundIds: best.flatMap((entry) => (entry.roundId ? [entry.roundId] : [])),
+      placeholdersInBest: best.filter((entry) => entry.roundId == null).length,
+    });
+    issued.push({ date: round.date, handicap: handicapAfter });
+    current = handicapAfter;
+  }
+
+  return {
+    seed,
+    handicap: current,
+    scored,
+    skipped,
+    placeholdersRemaining: record.filter((entry) => entry.roundId == null).length,
+  };
+}
+
+export type WhsSeedHistoryEntry = {
+  source: string;
+  roundId: string | null;
+  previousHandicap: number;
+  newHandicap: number;
+  changeType?: string | null;
+  roundDate?: Date | null;
+  createdAt: Date;
+};
+
+/**
+ * Where a player's WHS record starts:
+ *   • a player who came through probation starts from the handicap their
+ *     stroke cards set, counting only rounds after it;
+ *   • otherwise the earliest admin-entered handicap, counting every round
+ *     (later admin overrides are ignored — the record replays from the start);
+ *   • players with neither start from the handicap before their first
+ *     published round (or `fallbackHandicap`), counting every round.
+ */
+export function resolveWhsSeed({
+  history,
+  fallbackHandicap,
+}: {
+  history: WhsSeedHistoryEntry[];
+  fallbackHandicap: number;
+}): WhsSeed & { source: "admin" | "probation" | "fallback" } {
+  const probation = history
+    .filter((entry) => entry.source === "published_round" && entry.changeType === "initial_allocation")
+    .map((entry) => ({ handicap: entry.newHandicap, date: entry.roundDate ?? entry.createdAt }))
+    .sort((a, b) => b.date.getTime() - a.date.getTime())[0];
+  if (probation) {
+    return { ...probation, source: "probation" };
+  }
+  const earliestAdmin = history
+    .filter((entry) => entry.source === "manual_admin")
+    .sort((a, b) => a.createdAt.getTime() - b.createdAt.getTime())[0];
+  if (earliestAdmin) {
+    return { handicap: earliestAdmin.newHandicap, date: new Date(0), source: "admin" };
+  }
+  const firstPublished = history
+    .filter((entry) => entry.source === "published_round")
+    .sort(
+      (a, b) =>
+        (a.roundDate ?? a.createdAt).getTime() - (b.roundDate ?? b.createdAt).getTime()
+    )[0];
+  return {
+    handicap: firstPublished?.previousHandicap ?? fallbackHandicap,
+    date: new Date(0),
+    source: "fallback",
+  };
+}
+
+/**
+ * The handicap-history row for one round under GA-style mode. `calculation`
+ * must include every round up to and including `roundId`.
+ */
+export function getWhsHandicapTransition({
+  calculation,
+  roundId,
+  officialHandicapAssignedAt,
+}: {
+  calculation: WhsCalculation;
+  roundId: string;
+  officialHandicapAssignedAt: Date | null;
+}): HandicapTransition {
+  const scoredRound = calculation.scored.find((round) => round.roundId === roundId);
+  const skippedRound = calculation.skipped.find((round) => round.roundId === roundId);
+  const lastScored = calculation.scored[calculation.scored.length - 1];
+
+  let reason: string;
+  if (scoredRound) {
+    const notes = [
+      `GA-style: adjusted gross ${scoredRound.adjustedGross}, differential ${scoredRound.differential}.`,
+      `Best ${WHS_BEST_COUNT} of last ${WHS_RECORD_SIZE} = ${scoredRound.rawHandicap}` +
+        (scoredRound.placeholdersInBest > 0
+          ? ` (${scoredRound.placeholdersInBest} starting-handicap placeholders in the best ${WHS_BEST_COUNT}).`
+          : "."),
+    ];
+    if (scoredRound.exceptionalReduction > 0) {
+      notes.push(`Exceptional score: −${scoredRound.exceptionalReduction}.`);
+    }
+    if (scoredRound.cap !== "none") {
+      notes.push(
+        `${scoredRound.cap === "soft" ? "Soft" : "Hard"} cap against 12-month low ${scoredRound.lowHandicap}.`
+      );
+    }
+    notes.push(`Handicap ${scoredRound.handicapBefore} → ${scoredRound.handicapAfter}.`);
+    reason = notes.join(" ");
+  } else {
+    reason = `GA-style: round not used (${skippedRound?.reason ?? "not in record"}). Handicap stays ${calculation.handicap}.`;
+  }
+
+  return {
+    nextHandicap: calculation.handicap,
+    handicapStatus: "official",
+    officialHandicapAssignedAt,
+    reason,
+    changeType: "movement",
+    qualifyingRoundCount: calculation.scored.length,
+    calculationRoundIds: lastScored?.bestRoundIds ?? [],
+    calculationWindow: WHS_RECORD_SIZE,
+    usedAllAvailableRounds: calculation.placeholdersRemaining > 0,
+  };
+}

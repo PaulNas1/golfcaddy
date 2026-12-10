@@ -15,6 +15,11 @@ export function calculateStrokesReceived(
   return strokes;
 }
 
+/** Slope-adjusted and GA-style (WHS) both use the GA daily-handicap formula. */
+export function usesSlopeAdjustedPlayingHandicap(mode: HandicapMode | null | undefined) {
+  return mode === "slope_adjusted" || mode === "ga_whs";
+}
+
 // Golf Australia WHS consistency factors: Daily HCP = raw × 0.93 × CF
 const GA_FACTOR_MEN = 0.93 * 0.9986;
 const GA_FACTOR_WOMEN = 0.93 * 1.0483;
@@ -35,7 +40,7 @@ export function calculatePlayingHandicap({
   gender?: UserGender | null;
 }) {
   if (!Number.isFinite(handicap)) return 0;
-  if (mode !== "slope_adjusted") {
+  if (!usesSlopeAdjustedPlayingHandicap(mode)) {
     return Math.max(0, Math.round(handicap));
   }
 

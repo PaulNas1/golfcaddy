@@ -99,14 +99,9 @@ export default function AdminSettingsPage() {
   const [billingBusy, setBillingBusy] = useState(false);
   const [billingError, setBillingError] = useState("");
   const [contentCounts, setContentCounts] = useState<GroupContentCounts | null>(null);
-  const [handicapPreview, setHandicapPreview] = useState<{
-    season: number;
-    standings: number;
-    membersChanged: number;
-    historyRows: number;
-    existingHistoryRows: number;
-    handicapWindow: number;
-  } | null>(null);
+  const [handicapPreview, setHandicapPreview] = useState<Awaited<
+    ReturnType<typeof previewSeasonHandicapRebuild>
+  > | null>(null);
 
   useEffect(() => {
     if (!appUser?.groupId || !isAdmin) return;
@@ -909,12 +904,34 @@ export default function AdminSettingsPage() {
               selected={settings.handicapMode === "slope_adjusted"}
               onClick={() => setHandicapMode("slope_adjusted", setSettings)}
             />
+            <ModeButton
+              label="GA-style (WHS)"
+              description="Slope-adjusted playing handicap, and the handicap itself moves like Golf Australia's: best 8 of the last 20 score differentials, with soft/hard caps and exceptional-score cuts. Ignores the round pool and best cards above."
+              selected={settings.handicapMode === "ga_whs"}
+              onClick={() => setHandicapMode("ga_whs", setSettings)}
+            />
           </div>
+          {settings.handicapMode === "ga_whs" && (
+            <div className="rounded-xl bg-surface-muted px-3 py-2.5 text-xs text-ink-body">
+              <p>
+                <span className="font-semibold">GA-style:</span> each player starts
+                from their earliest admin-entered handicap as 20 placeholder
+                scores; every
+                published Stableford card replaces the oldest one. Differential =
+                113 ÷ slope × (par + playing handicap + 36 − points − course
+                rating). Cards without slope or course rating are skipped. Rolls
+                across seasons. No PCC.
+              </p>
+              <p className="mt-1">
+                Only players in a round are recalculated when it is published.
+              </p>
+            </div>
+          )}
           <div className="rounded-xl border border-blue-100 bg-blue-50 px-3 py-3 text-xs text-blue-900">
             <p className="font-medium">How this setting works</p>
             <p className="mt-1">
-              `Local` and `slope-adjusted` change the playing handicap frozen on
-              new scorecards after you save settings.
+              `Local`, `slope-adjusted` and `GA-style` change the playing handicap
+              frozen on new scorecards after you save settings.
             </p>
             <p className="mt-1">
               Switching modes does not retroactively rescore old rounds or
@@ -926,7 +943,8 @@ export default function AdminSettingsPage() {
 
       {/* Hidden: season rules are locked once set; changes apply from next season.
           Flip SHOW_HANDICAP_REBUILD to true to bring this tool back. */}
-      {SHOW_HANDICAP_REBUILD && (
+      {(SHOW_HANDICAP_REBUILD ||
+        normaliseGroupSettings(group?.settings).handicapMode === "ga_whs") && (
       <CollapsibleSettingsSection
         title="Recalculate Season Handicaps"
         description="Use this after changing handicap rules or importing old rounds."
@@ -985,9 +1003,52 @@ export default function AdminSettingsPage() {
               <p className="mt-1">
                 {handicapPreview.membersChanged} member records would change.{" "}
                 {handicapPreview.historyRows} history rows would be rebuilt from{" "}
-                {handicapPreview.existingHistoryRows} existing rows using a{" "}
-                {handicapPreview.handicapWindow}-card window.
+                {handicapPreview.existingHistoryRows} existing rows using{" "}
+                {handicapPreview.handicapMode === "ga_whs"
+                  ? "GA-style (best 8 of 20)"
+                  : `a ${handicapPreview.handicapWindow}-card window`}
+                .
               </p>
+              {handicapPreview.whsPlayers.length > 0 && (
+                <ul className="mt-3 space-y-2">
+                  {handicapPreview.whsPlayers.map((player) => (
+                    <li
+                      key={player.memberId}
+                      className="rounded-lg border border-surface-overlay bg-surface-card px-3 py-2"
+                    >
+                      <div className="flex items-baseline justify-between gap-2">
+                        <span className="font-semibold text-ink-title">
+                          {player.memberName}
+                        </span>
+                        <span className="whitespace-nowrap text-ink-title">
+                          {player.currentHandicap ?? "–"} →{" "}
+                          <span className="font-semibold">{player.newHandicap}</span>
+                        </span>
+                      </div>
+                      <p className="mt-0.5 text-ink-muted">
+                        {player.seed
+                          ? `Starts from ${player.seed.handicap} (${
+                              player.seed.source === "admin"
+                                ? "earliest admin-entered, all rounds count"
+                                : player.seed.source === "probation"
+                                  ? "set by stroke cards"
+                                  : "handicap before first round"
+                            }) · ${player.usableRounds} usable · ${player.skippedRounds.length} skipped`
+                          : "On probation: handicap set by stroke cards"}
+                      </p>
+                      {player.skippedRounds.length > 0 && (
+                        <ul className="mt-1 list-disc pl-4 text-ink-hint">
+                          {player.skippedRounds.map((round) => (
+                            <li key={round.label}>
+                              {round.label}: {round.reason}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </div>
           )}
 
@@ -1676,11 +1737,15 @@ function getPointsSummary(pointsTable: GroupSettings["pointsTable"]) {
 
 function getHandicapSummary(settings: GroupSettings) {
   const handicapModeLabel =
-    settings.handicapMode === "slope_adjusted"
-      ? "Slope-adjusted"
-      : "Local";
+    settings.handicapMode === "ga_whs"
+      ? "GA-style (WHS)"
+      : settings.handicapMode === "slope_adjusted"
+        ? "Slope-adjusted"
+        : "Local";
   const windowLabel =
-    settings.handicapBestX < settings.handicapRoundsWindow
+    settings.handicapMode === "ga_whs"
+      ? "Best 8 of 20 differentials"
+      : settings.handicapBestX < settings.handicapRoundsWindow
       ? `Best ${settings.handicapBestX} of ${settings.handicapRoundsWindow}`
       : `${settings.handicapRoundsWindow} cards`;
   return `${windowLabel} · ${handicapModeLabel} · new players: ${DEFAULT_CARDS_TO_ESTABLISH_HANDICAP} cards`;

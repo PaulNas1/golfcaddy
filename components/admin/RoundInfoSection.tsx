@@ -43,7 +43,9 @@ export default function RoundInfoSection({ round, group }: Props) {
       <InfoRow
         label="Handicap mode"
         value={
-          group?.settings?.handicapMode === "slope_adjusted"
+          group?.settings?.handicapMode === "ga_whs"
+            ? "GA-style (WHS)"
+            : group?.settings?.handicapMode === "slope_adjusted"
             ? "Slope adjusted"
             : "Local"
         }
