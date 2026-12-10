@@ -42,7 +42,8 @@ export default function RoundResultCard({
 
   const s = results.sideResults;
   const sidePrizes = [
-    ...(s?.ntp ?? []).map((r) => ({ icon: "🎯", label: `NTP ${r.holeNumber}`, name: r.winnerName })),
+    // holeNumber 0 = an NTP recorded as a count only, with no hole.
+    ...(s?.ntp ?? []).map((r) => ({ icon: "🎯", label: r.holeNumber ? `NTP ${r.holeNumber}` : "NTP", name: r.winnerName })),
     { icon: "💥", label: "LD", name: s?.ld?.winnerName ?? null },
     { icon: "🏌️", label: "T2", name: s?.t2?.winnerName ?? null },
     { icon: "🏌️", label: "T3", name: s?.t3?.winnerName ?? null },
@@ -96,8 +97,8 @@ export default function RoundResultCard({
       {/* Side prizes */}
       {sidePrizes.length > 0 && (
         <div className="mt-2.5 flex flex-wrap gap-1.5">
-          {sidePrizes.map((p) => (
-            <span key={p.label} className="rounded-full bg-surface-muted px-2.5 py-1 text-xs text-ink-body">
+          {sidePrizes.map((p, i) => (
+            <span key={`${p.label}-${i}`}className="rounded-full bg-surface-muted px-2.5 py-1 text-xs text-ink-body">
               {p.icon} {p.label} · {p.name}
             </span>
           ))}

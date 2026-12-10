@@ -13,51 +13,93 @@ type GuideItem = {
 
 const ADMIN_GUIDES: GuideItem[] = [
   {
-    icon: "🏌️",
-    title: "Setting up your group",
+    icon: "📋",
+    title: "Your dashboard",
     steps: [
-      "Go to Admin → Settings to add your group name and logo.",
-      "Copy your invite link from Admin → Members and share it with your players.",
-      "Members tap the link, enter their name and email, and you approve them from the Members list.",
+      "Admin → Dashboard shows a Next up checklist for the next round: course & tees, RSVPs, tee groups, prize holes and player tees, with how many are ready.",
+      "Tap an item's button to jump straight to that part of the round. Nudge sends a reminder only to members who haven't replied yet.",
+      "On round day the card switches to Live now, then to Ready to close out once the round has been played.",
+      "Needs attention lists anything else waiting on you: member approvals, played rounds not yet published, or no upcoming round scheduled.",
+    ],
+  },
+  {
+    icon: "🏌️",
+    title: "Group & season settings",
+    steps: [
+      "Go to Admin → Settings. Tap the logo to change it, and edit the group name in place.",
+      "The Season card shows the active season. New rounds and ladder points go into it. Use Change season only when a new season starts.",
+      "Set Ladder points, Season total and Handicap before the season starts. Handicap has three modes: Local, Slope-adjusted and GA-style (WHS).",
+      "Season rules lock automatically once the season's first round is published. An admin can unlock them, but changes only apply from then on. Past rounds are not recalculated.",
+    ],
+  },
+  {
+    icon: "📲",
+    title: "Inviting & approving members",
+    steps: [
+      "Go to Admin → Members → + Invite and enter the player's name. Add their email or mobile to open your mail or messages app with the invite ready to send. The link is copied too.",
+      "Each invite link is personal and works once. Under Recent invites you can resend, copy or revoke it.",
+      "In person? Tap the QR Invite button on the Dashboard and have them scan it to go straight to sign-up.",
+      "New sign-ups appear at the top of Admin → Members. Choose their role and handicap status (Probationary, or Official with a starting handicap), then Approve or Reject.",
+    ],
+  },
+  {
+    icon: "⛳",
+    title: "Adding courses",
+    steps: [
+      "Rounds use your own course list. Add a course and its tees in Admin → Courses before creating a round.",
+      "Each tee holds the pars, stroke indexes, distances, slope and course rating. Scoring and playing handicaps all come from these.",
+      "When a round is created, its course data is frozen so past results never change. If you fix a tee later, an upcoming round with no scorecards can refresh from the catalogue when you save it.",
     ],
   },
   {
     icon: "📅",
     title: "Creating a round",
     steps: [
-      "Go to Admin → Rounds → New Round.",
-      "Search for your course by name — GolfCaddy pulls in course data automatically.",
-      "Set the date, format (Stableford or Stroke Play), and open RSVPs so members can respond.",
-      "Add tee times once you know who's coming, and use Randomise to auto-assign groups.",
+      "Tap + New round on the Dashboard or in Admin → Rounds.",
+      "Pick the course, tee, date and format (Stableford or Stroke), then tap Create round. The round number is filled in for you.",
+      "On the round's admin page, tap Notify players & open RSVPs. Use Send update later if details change.",
+      "Once RSVPs are in, build tee groups with + Add group, or use ⇄ Randomise. You can also RSVP on a player's behalf from the roster.",
+      "Women get the ladies' tee automatically. Use Player tee assignments → Manage to put anyone else on a different tee.",
     ],
   },
   {
     icon: "flag",
     title: "Running a round (scoring day)",
     steps: [
-      "Set the round to Live from Admin → Rounds on the morning of the round.",
-      "Members open the app and tap Enter Scores to score hole-by-hole.",
-      "Live standings update in real time — no manual tallying.",
-      "When the round is over, review scores and tap Publish Results.",
+      "On the round's admin page, set Round Status to ● Live. This opens scoring and notifies all members.",
+      "Each group marks its cards on the scoring screen. Watch progress under Live cards on the Dashboard, and use Send score reminder if anyone falls behind.",
+      "When play is done, open Close This Round. Check the scores and ladder points, and re-open a card if something needs fixing.",
+      "Tap Publish Results. This saves official results, awards ladder points, locks all cards, updates handicaps for the players in that round and marks the round Completed.",
+      "Use Re-book This Course to set up a new round with the same course setup.",
     ],
   },
   {
     icon: "🎯",
     title: "Side prizes",
     steps: [
-      "Nearest the Pin is every par 3 — automatic, nothing to set.",
-      "Longest Drive, Green in Two and Green in Three are nominated per round: pick their holes when editing the round in Admin.",
-      "On scoring day, members with admin access can record the winner in the Special Holes section on the round detail page.",
-      "Winners appear in the published results automatically.",
+      "Nearest the Pin runs on every par 3 automatically. Nothing to set.",
+      "Pick the Longest Drive, Green in Two and Green in Three holes under Prize holes on the round's admin page. Until you do, players see them as TBC.",
+      "During the round, players record the winner on that hole in the scoring screen (\"Who got it?\") or in Special Holes on the round page.",
+      "Winners are included in the published results automatically.",
     ],
   },
   {
     icon: "👥",
     title: "Managing members",
     steps: [
-      "Pending members show up in Admin → Members — approve or decline each request.",
-      "You can deactivate a member at any time, which removes their access without deleting their history.",
-      "Handicaps are calculated automatically from scores — no manual entry needed.",
+      "Admin → Members has tabs for Active, Retired and Placeholders, plus Suspended when anyone is suspended.",
+      "Open a member's menu to change their role, Retire them or Suspend them. Reactivate them from the Retired or Suspended tab. Their history is always kept.",
+      "New players start on probation: their first 4 cards are stroke-only with no ladder points. The 4th card sets their official handicap, and then they join the ladder.",
+      "Official handicaps update automatically when you publish a round. Use the edit button on a member to set a starting handicap if needed.",
+      "Placeholders let you add players by name before they sign up (for example, for past results). Use Link account once they've registered.",
+    ],
+  },
+  {
+    icon: "🧪",
+    title: "Practice scoring",
+    steps: [
+      "Admins and moderators can open golfcaddy.club/practice to try the real scoring screen on a real round.",
+      "Nothing is saved: scores, cards and side prizes are thrown away when you leave. Use Restart to start over or Exit to leave.",
     ],
   },
 ];
@@ -67,48 +109,54 @@ const MEMBER_GUIDES: GuideItem[] = [
     icon: "📲",
     title: "Joining your group",
     steps: [
-      "Ask your group admin for the invite link.",
-      "Tap the link on your phone and fill in your name and email.",
-      "The admin will approve your request — you'll get access once confirmed.",
+      "Your admin will send you a personal invite link by text or email, or show you a QR code to scan.",
+      "Open the link on your phone, fill in your details and choose a password. Each invite link only works once.",
+      "You'll see Awaiting approval until your admin approves you. After that, you're in.",
       "Tap 'Add to Home Screen' in your browser to install GolfCaddy like a native app.",
+      "Forgot your password? Tap Forgot? on the sign-in screen and we'll email you a reset link.",
     ],
   },
   {
     icon: "✅",
     title: "RSVPing to a round",
     steps: [
-      "Open the app and tap the upcoming round on the Home tab.",
-      "Tap 'I'm in' to confirm attendance, or 'Can't make it' to decline.",
-      "You can change your response any time before the round.",
-      "Your admin will assign tee times once RSVPs are in.",
+      "You'll get a notification when a round opens for RSVPs.",
+      "Tap ✓ I'm in or ✗ Can't make it on the Home tab or the round page.",
+      "You can change your answer any time until results are published.",
+      "Your admin builds the tee groups once RSVPs are in. Your tee and playing handicap show on the round page.",
     ],
   },
   {
     icon: "🏌️",
-    title: "Entering scores on the day",
+    title: "Scoring on the day",
     steps: [
-      "When the round goes live, you'll see an 'Enter Scores' button on the round page.",
-      "Score each hole as you go — enter your gross strokes and GolfCaddy calculates your Stableford points.",
-      "You can go back and edit any hole before the round closes.",
-      "Results are published by your admin after the round.",
+      "When the round goes live you'll get a notification. Tap Enter Scores on the round page.",
+      "Under Who are you marking?, pick a player from your tee group (it can be your own card), then tap Start scorecard.",
+      "On each hole, set the gross score with − and +. It starts at par, and PTS shows the points straight away. Tap Save & next hole.",
+      "On a Nearest the Pin, Longest Drive, T2 or T3 hole, pick who got it just below the score.",
+      "Tap the Standings pill to see the live (unofficial) standings.",
+      "On hole 18, tap Sign & submit card once holes 1–17 are scored. You can re-open it to edit while the round is still live.",
+      "Scores save on your phone first and sync automatically, so a dropped signal is fine. Tap My Card on the Home tab to watch your own card as your marker fills it in.",
     ],
   },
   {
     icon: "🏆",
     title: "Reading the ladder & handicap",
     steps: [
-      "Tap the Ladder tab to see the season standings.",
-      "Your handicap updates automatically after each round you play.",
-      "Ladder points are awarded based on your finish position in each round.",
+      "The Around you strip on Home shows the players just above and below you, with the points gaps.",
+      "Tap the Ladder tab for the full season standings. Points go by your finishing position in each round, after countback.",
+      "New players: your first 4 cards are stroke cards that set your handicap. You'll start earning ladder points after that.",
+      "Your handicap updates when the admin publishes results for a round you played.",
     ],
   },
   {
     icon: "💬",
     title: "Social feed",
     steps: [
-      "The Social tab shows posts and photos from your group.",
-      "You can post updates and photos linked to any round.",
-      "Tap a post to read comments and reply.",
+      "The Social tab shows posts, photos and round results from your group. Pinned announcements sit at the top.",
+      "Tap Share something with the group… to write a post. Add 📷 Photo (up to 3) or link it to a ⛳ Round.",
+      "React with an emoji or reply right on the post.",
+      "A round result card is posted automatically when results are published.",
     ],
   },
 ];
@@ -207,20 +255,6 @@ export default function HelpPage() {
       ) : (
         <GuideAccordion guides={MEMBER_GUIDES} />
       )}
-
-      {/* Contact / feedback nudge */}
-      <div className="rounded-2xl border border-surface-overlay bg-surface-muted p-4 text-center">
-        <p className="text-sm font-semibold text-ink-title mb-1">Something not covered here?</p>
-        <p className="text-xs text-ink-muted">
-          Reach out at{" "}
-          <a
-            href="mailto:hello@golfcaddy.club"
-            className="text-brand-600 hover:underline"
-          >
-            hello@golfcaddy.club
-          </a>
-        </p>
-      </div>
     </div>
   );
 }
